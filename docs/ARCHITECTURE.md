@@ -263,7 +263,8 @@ src/                        # Track A — CG-Soup (face reconstruction)
 └── ci_transform_export.py  [S6]   Serialize to CI-TRANSFORM JSON/XML
 
 JawTrack/                   # Track B — JawTrack (marker-based 6DOF)
-├── extract_dental_markers.py [S4 ✅] Auto-extract 3D markers from textured PLY (vertex-color ring clustering)
+├── extract_dental_markers.py [S4 ✅] Marker extraction method 1: vertex-COLOUR ring clustering from textured PLY
+├── extract_markers_relief.py  [S4 🟡] Marker extraction method 2: surface RELIEF/convexity (texture-independent); --method both compares. Over-triggers on real tooth cusps — needs scale-separation
 ├── marker_detector.py      [S4 🟡] Detect markers in RGB frames (HSV; ring/shape-aware TODO)
 ├── marker_localizer.py     [S4 ✅] Back-project 2D → 3D using TrueDepth depth
 ├── scale_verify.py         [S4 ✅] Cross-check inter-marker distances ±0.1 mm

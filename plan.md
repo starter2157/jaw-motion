@@ -68,10 +68,11 @@
 ### ช่องว่างที่ต้องแก้ (เน้นรูปแบบ 1) — อัปเดต 25 มิ.ย.
 1. ✅ **Auto-extract `dental_markers.json` จาก PLY** — เสร็จ (`extract_dental_markers.py`). วิธีที่ใช้จริง = **3D vertex-color clustering** (ไม่ใช่ ring 2D บน atlas เพราะ texture เป็น UV atlas แตกไทล์) → sample สี per-vertex → cluster ดำใน 3D + annulus check (รูสว่างกลางวง). ผล: **Upper 4 / Lower 2 marker**.
 2. ✅ **Visualization + Orchestrator** — เสร็จ (`visualize_jaw.py` Open3D player + headless render; `run_pipeline.py` คำสั่งเดียว scan+วิดีโอ→JawMotion, ข้าม stage ที่ยังไม่มี input). เทสต์รวม **31 ผ่าน**.
-3. 🔴 **ปม lower jaw**: เจอแค่ 2 marker (< 3 ที่ SVD ต้องการ) → ต้องสแกนใหม่ หรือทำ **method 2 (geometry/relief detection)** ตรวจ marker จากความนูนบน mesh (อิสระจาก texture) โดยเก็บ method สี (1) ไว้เทียบ.
+3. 🟡 **ปม lower jaw**: เจอแค่ 2 marker (< 3 ที่ SVD ต้องการ). **Method 2 (geometry/relief detection) เพิ่มแล้ว** (`extract_markers_relief.py` — วัดความนูนต่อ vertex = (v − centroid เพื่อนบ้าน)·normal, cluster ส่วนที่นูน, อิสระจาก texture; เก็บ method สี (1) ไว้เทียบผ่าน `--method both` / `run_pipeline --extract-method`). เพิ่ม 4 unit test (สังเคราะห์ disc นูน) → รวม **35 ผ่าน**. **ผลกับข้อมูลจริง:** relief แบบ single-scale **over-trigger** บนฟันจริง (ปุ่มฟัน/cusp นูนเองที่สเกล ~3 mm → เจอ 23/28 จุด ไม่ตรงกับ marker สี เลย) — marker จริงสแกนนี้เป็น **วงแหวนพิมพ์เกือบเรียบ ความนูนน้อย**. สรุป: กลไกใช้ได้ (เทสต์ผ่าน) แต่ยังไม่ discriminative บน anatomy จริง → ขั้นถัดไปทำ **scale-separation** (band-pass relief สเกลเล็ก−ใหญ่ หรือเช็ค flat-top/plateau). ระหว่างนี้ใช้ method สีเป็นหลัก → ยังต้องสแกนล่างใหม่อยู่.
 4. ⬜ **Ring detector ฝั่งวิดีโอ (Gap 1)**: `marker_detector.py` ยัง HSV — black ring ไม่มีสีแยก arch → ต้องใช้ geometry/tracking แยกบน-ล่าง. **รอวิดีโอ TrueDepth จริง** (ยังไม่ได้รับ).
 
 > โค้ด Track B ปัจจุบันรวมอยู่ในโฟลเดอร์ `JawTrack/` (ย้ายจาก `src/` แล้ว)
+> 📋 **แคตตาล็อกวิธีตรวจจับ marker ทั้งหมด** (ทำแล้ว M1 สี / M2 ความนูน + ไอเดียอนาคต A–D) เก็บไว้ที่ `docs/marker_detection_methods.md` — เก็บโค้ดทุกวิธีหลัง flag `--method` ไว้เทียบกัน
 
 ---
 

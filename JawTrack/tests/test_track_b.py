@@ -428,3 +428,76 @@ class TestExtractDentalMarkers:
         markers = detect_markers(mesh, "L", ExtractConfig(expected_markers=0))
 
         assert min_pair_distance_mm(markers) == pytest.approx(10.0, abs=0.5)
+
+
+# --- extract_markers_relief (method 2: convexity, texture-independent) --------
+
+from extract_markers_relief import (  # noqa: E402
+    ReliefConfig,
+    ReliefMarker,
+    compare_methods,
+    detect_markers_relief,
+    vertex_relief,
+)
+
+
+def synthetic_bump_mesh(centers, bump_height=0.4, disc_radius=1.5, spacing=0.5):
+    """Triangle-soup plane (z=0) with raised flat-top discs (the stickers).
+
+    Vertices within disc_radius of a centre are lifted to z=bump_height, so each
+    disc is a convex cap above the base plane. Returns the mesh plus explicit +z
+    outward normals (the base is a plane, so we skip face-derived normals and
+    feed relief() a clean orientation — same trick the colour test uses to read
+    vertices directly off a dummy face).
+    """
+    xs = np.arange(-12, 12 + spacing, spacing)
+    ys = np.arange(-6, 6 + spacing, spacing)
+    gx, gy = np.meshgrid(xs, ys)
+    pts = np.column_stack([gx.ravel(), gy.ravel(), np.zeros(gx.size)])
+    for cx, cy in centers:
+        on_disc = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) <= disc_radius
+        pts[on_disc, 2] = bump_height
+    mesh = trimesh.Trimesh(vertices=pts, faces=np.array([[0, 1, 2]]), process=False)
+    normals = np.tile([0.0, 0.0, 1.0], (len(pts), 1))
+    return mesh, normals
+
+
+class TestExtractRelief:
+    def test_finds_both_bumps_left_to_right(self):
+        mesh, normals = synthetic_bump_mesh([(-5.0, 0.0), (5.0, 0.0)])
+        markers = detect_markers_relief(mesh, "L", ReliefConfig(expected_markers=0),
+                                        normals=normals)
+
+        assert [m.label for m in markers] == ["L1", "L2"]
+        assert markers[0].center[0] == pytest.approx(-5.0, abs=0.4)
+        assert markers[1].center[0] == pytest.approx(5.0, abs=0.4)
+        assert markers[0].relief_mm > 0  # caps protrude above the base plane
+
+    def test_flat_surface_yields_no_markers(self):
+        mesh, normals = synthetic_bump_mesh([])  # no stickers -> flat enamel
+        markers = detect_markers_relief(mesh, "U", ReliefConfig(expected_markers=0),
+                                        normals=normals)
+        assert markers == []
+
+    def test_relief_is_positive_on_bump_near_zero_on_flat(self):
+        mesh, normals = synthetic_bump_mesh([(0.0, 0.0)])
+        relief = vertex_relief(mesh, ReliefConfig().smooth_radius_mm, normals=normals)
+        on_disc = np.hypot(mesh.vertices[:, 0], mesh.vertices[:, 1]) <= 1.5
+        far = np.hypot(mesh.vertices[:, 0], mesh.vertices[:, 1]) > 5.0
+
+        assert relief[on_disc].mean() > 0.1
+        assert abs(relief[far].mean()) < 0.05
+
+    def test_compare_methods_matches_and_flags_extras(self):
+        def mk(label, x):
+            return ReliefMarker(label, np.array([x, 0.0, 0.0]), 20,
+                                np.array([3.0, 3.0, 0.4]), 0.3)
+        color = [mk("L1", -5.0), mk("L2", 5.0)]                    # method 1: 2 found
+        relief = [mk("L1", -5.1), mk("L2", 5.05), mk("L3", 10.0)]  # method 2: 3 found
+
+        report = compare_methods(color, relief)
+
+        assert report["n_matched"] == 2
+        assert report["max_match_dist_mm"] == pytest.approx(0.1, abs=0.02)
+        assert report["color_only"] == 0
+        assert report["relief_only"] == 1  # the marker only method 2 recovered

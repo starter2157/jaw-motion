@@ -31,6 +31,7 @@ import os
 import numpy as np
 
 import extract_dental_markers as extract
+import extract_markers_relief as extract_relief
 import jaw_tracker
 import marker_detector
 import marker_localizer
@@ -51,14 +52,34 @@ def stage_markers(args, out_dir: str) -> str | None:
         return None
 
     import trimesh
-    config = extract.ExtractConfig(expected_markers=args.expected_markers)
+    method = args.extract_method
+    color_cfg = extract.ExtractConfig(expected_markers=args.expected_markers)
+    relief_cfg = extract_relief.ReliefConfig(expected_markers=args.expected_markers)
+
+    def _extract(mesh, prefix):
+        """markers used downstream + a one-line note comparing the methods."""
+        if method == "color":
+            return extract.detect_markers(mesh, prefix, color_cfg), ""
+        if method == "relief":
+            return extract_relief.detect_markers_relief(mesh, prefix, relief_cfg), ""
+        # both: run each and report agreement, but feed the *colour* result
+        # downstream — on real teeth raw relief over-triggers on natural cusp
+        # convexity, so it is a comparison/diagnostic here, not the source of
+        # truth. Pass --extract-method relief to force it.
+        cm = extract.detect_markers(mesh, prefix, color_cfg)
+        rm = extract_relief.detect_markers_relief(mesh, prefix, relief_cfg)
+        cmp = extract_relief.compare_methods(cm, rm)
+        note = (f" [vs relief: relief={cmp['n_relief']} matched={cmp['n_matched']} "
+                f"maxΔ={cmp['max_match_dist_mm']:.2f}mm — using colour downstream]")
+        return cm, note
+
     out = {}
     for arch, path, prefix in (("upper", args.upper_ply, "U"),
                                ("lower", args.lower_ply, "L")):
         mesh = trimesh.load(path, process=False)
-        markers = extract.detect_markers(mesh, prefix, config)
+        markers, note = _extract(mesh, prefix)
         out[arch] = extract.markers_to_dict(markers)
-        _log("markers", f"{arch}: {len(markers)} markers")
+        _log("markers", f"{arch}: {len(markers)} markers (method={method}){note}")
         if len(markers) < jaw_tracker.MIN_MARKERS_PER_ARCH:
             _log("markers", f"  WARNING: {arch} has < {jaw_tracker.MIN_MARKERS_PER_ARCH} "
                             "markers — tracking will skip this arch (rescan needed)")
@@ -167,6 +188,9 @@ def main() -> None:
     ap.add_argument("--upper-ply")
     ap.add_argument("--lower-ply")
     ap.add_argument("--dental-markers", help="reuse an existing dental_markers.json")
+    ap.add_argument("--extract-method", choices=["color", "relief", "both"], default="both",
+                    help="scan marker extractor: color (method 1), relief/convexity "
+                         "(method 2), or both (compare, use whichever finds more)")
     ap.add_argument("--expected-markers", type=int, default=extract.ExtractConfig.expected_markers)
     ap.add_argument("--video")
     ap.add_argument("--frames-dir")
