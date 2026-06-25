@@ -255,17 +255,20 @@ face_model.obj + T_jaw(t) ──► Register ──► CI-TRANSFORM ──► Ex
 ## Module Map
 
 ```
-src/
+src/                        # Track A — CG-Soup (face reconstruction)
 ├── curvature_density.py   [S1 ✅] Principal curvatures + QEM + Density Map
 ├── colmap_runner.py        [S2]   COLMAP wrapper → Camera poses + point cloud
 ├── cg_soup_init.py         [S2]   Density-guided Triangle Soup initialization
 ├── diffsoup_pipeline.py    [S2]   DiffSoup optimization loop (PyTorch)
-├── marker_detector.py      [S4]   Detect Fiducial Dots in RGB frames
-├── marker_localizer.py     [S4]   Back-project 2D → 3D using TrueDepth depth
-├── scale_verify.py         [S4]   Cross-check inter-marker distances ±0.1 mm
-├── jaw_tracker.py          [S5]   SVD-based 6DOF per frame
-├── registration.py         [S5]   Align face model + jaw motion to dental frame
 └── ci_transform_export.py  [S6]   Serialize to CI-TRANSFORM JSON/XML
+
+JawTrack/                   # Track B — JawTrack (marker-based 6DOF)
+├── marker_detector.py      [S4 ✅] Detect Fiducial Dots in RGB frames
+├── marker_localizer.py     [S4 ✅] Back-project 2D → 3D using TrueDepth depth
+├── scale_verify.py         [S4 ✅] Cross-check inter-marker distances ±0.1 mm
+├── jaw_tracker.py          [S5 ✅] SVD-based 6DOF per frame
+├── registration.py         [S5 ✅] Align face model + jaw motion to dental frame
+└── tests/test_track_b.py   [S4–S5 ✅] 28 synthetic-data tests
 
 docs/
 ├── ARCHITECTURE.md         [S0 ✅] This document
@@ -274,8 +277,14 @@ docs/
 
 data/
 ├── max-planck.obj          Demo mesh (S1 validation)
-└── igea.obj                Demo mesh (S1 validation)
+├── igea.obj                Demo mesh (S1 validation)
+└── IntraOral_JawTrack/     [Track B] สแกนจริงชุดแรก (25 มิ.ย.): {Upper,Lower}Jaw.ply + .ply.png texture
 ```
+
+> **อัปเดต 25 มิ.ย. 2569 — Track B (โฟกัสปัจจุบัน):**
+> เป้าหมายคือ pipeline อัตโนมัติ **IntraOral (.ply + .png texture) + วิดีโอ TrueDepth → JawMotion Visualization** ทำเรียง 3 รูปแบบ (marker ติดฟัน → ไม่ติดฟัน → markerless)
+> ข้อมูลจริงพบว่า: หน่วย **mm**, สีอยู่ใน **texture PNG** (ไม่ใช่ vertex color), marker = **วงแหวนสีเข้ม** (ไม่ใช่จุดสี)
+> ⟹ ต้องปรับ `marker_detector` (HSV → ring/shape-aware), เพิ่ม **auto-extract marker จาก PLY**, และเพิ่ม **visualization + orchestrator** (ยังไม่มี) — รายละเอียดใน `plan.md` ส่วน "Track B — ทิศทางใหม่"
 
 ---
 

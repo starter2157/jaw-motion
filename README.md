@@ -37,17 +37,19 @@
 
 ```
 .
-├── src/
+├── src/                         Track A — CG-Soup (face reconstruction)
 │   ├── curvature_density.py    [S1 ✅] Curvature analysis + QEM + Density Map
 │   ├── colmap_runner.py         [S2]   SfM wrapper
 │   ├── cg_soup_init.py          [S2]   Triangle Soup initialization
 │   ├── diffsoup_pipeline.py     [S2]   DiffSoup optimization
+│   └── ci_transform_export.py   [S6]   CI-TRANSFORM JSON/XML export
+├── JawTrack/                    Track B — JawTrack (marker-based 6DOF)
 │   ├── marker_detector.py       [S4 ✅ code] Detect markers in RGB frames
 │   ├── marker_localizer.py      [S4 ✅ code] Back-project to 3D via TrueDepth
 │   ├── scale_verify.py          [S4 ✅ code] Verify inter-marker distances ±0.1mm
 │   ├── jaw_tracker.py           [S5 ✅ code] SVD 6DOF per frame
 │   ├── registration.py          [S5 ✅ code] Align to dental coordinate frame
-│   └── ci_transform_export.py   [S6]   CI-TRANSFORM JSON/XML export
+│   └── tests/test_track_b.py    [S4–S5 ✅] 28 synthetic-data tests
 ├── data/
 │   ├── max-planck.obj           Demo mesh (S1 testing)
 │   └── igea.obj                 Demo mesh (S1 testing)
@@ -80,30 +82,34 @@ python src/curvature_density.py data/max-planck.obj --out-dir output/
 # Expected: nose/lips/ears/eye rims = hot (red), cheeks/forehead = cool (blue)
 ```
 
-### Track B — JawTrack Pipeline (code ✅, รอข้อมูลคลินิก)
+### Track B — JawTrack Pipeline (🎯 โฟกัสปัจจุบัน)
 
-โค้ดทุกโมดูลเสร็จและผ่าน unit test ด้วยข้อมูลสังเคราะห์แล้ว (Track B ทำคู่ขนานกับ Track A)
-เมื่อได้ข้อมูลจริงจากคลินิก รันตามลำดับ:
+**เป้าหมาย:** ทำงานอัตโนมัติทั้งหมด — input = ไฟล์ IntraOral (`.ply` + `.png` texture) + วิดีโอ TrueDepth → output = **การแสดงผล JawMotion** (คล้าย MetiSmile) ทำเรียง 3 รูปแบบ: (1) marker ติดฟัน → (2) marker ไม่ติดฟัน → (3) markerless/photogrammetry
+
+**สถานะ:** pipeline 3D (localizer → scale_verify → jaw_tracker → registration) + 28 unit test ผ่านด้วยข้อมูลสังเคราะห์ ✅
+แต่ข้อมูลจริงชุดแรก (`data/IntraOral_JawTrack/`, 25 มิ.ย.) พบว่า **marker เป็นวงแหวนสีเข้ม** (ไม่ใช่จุดสี) และ **สีอยู่ใน texture PNG** → ตัว `marker_detector.py` (HSV) + การสกัด marker จาก PLY + visualization **ยังต้องพัฒนาต่อ** (ดู `plan.md` ส่วน "Track B — ทิศทางใหม่")
+
+คำสั่งด้านล่างคือ flow ปัจจุบัน (รูปแบบ 1) — `dental_markers.json` ยังทำมือชั่วคราว:
 
 ```bash
 pip install -r requirements.txt   # เพิ่ม opencv-python + pytest แล้ว
 
 # B3a: ตรวจจับ marker จากวิดีโอ iPhone (จุดน้ำเงิน = ฟันบน, จุดเขียว = ฟันล่าง — ปรับ HSV ได้ผ่าน --config)
-python src/marker_detector.py jaw_motion.mp4 --out output/detections.json
+python JawTrack/marker_detector.py jaw_motion.mp4 --out output/detections.json
 
 # B3b: Back-project 2D → 3D ด้วย depth map (.npy หน่วยเมตร) + intrinsics จาก ARKit
-python src/marker_localizer.py output/detections.json intrinsics.json \
+python JawTrack/marker_localizer.py output/detections.json intrinsics.json \
     --depth-dir data/session01/depth --rgb-size 1920 1440 --out output/points3d.json
 
 # B4: ตรวจ scale เทียบ Intraoral Scan (ต้องผ่าน ±0.1 mm ก่อนไปต่อ — exit code 1 ถ้าไม่ผ่าน)
-python src/scale_verify.py dental_markers.json output/points3d.json
+python JawTrack/scale_verify.py dental_markers.json output/points3d.json
 
 # B5: 6DOF ต่อ frame (--auto-label จับคู่ marker id อัตโนมัติจากระยะห่างระหว่าง marker)
-python src/jaw_tracker.py dental_markers.json output/points3d.json \
+python JawTrack/jaw_tracker.py dental_markers.json output/points3d.json \
     --auto-label --out output/jaw_motion.json
 
 # S5: Registration เข้า dental frame (รองรับ transform mesh ด้วย)
-python src/registration.py landmarks_cam.json landmarks_dental.json --out output/transform.json
+python JawTrack/registration.py landmarks_cam.json landmarks_dental.json --out output/transform.json
 ```
 
 `dental_markers.json` = ตำแหน่ง marker จาก Intraoral Scan (หน่วย mm):
@@ -112,7 +118,7 @@ python src/registration.py landmarks_cam.json landmarks_dental.json --out output
 ### Run Tests (Track B — ไม่ต้องใช้ข้อมูลคลินิก)
 
 ```bash
-pytest tests/ -v   # 28 tests: synthetic ground-truth (รวม hinge-motion end-to-end, RMSE ≤ 0.5 mm)
+pytest JawTrack/tests/ -v   # 28 tests: synthetic ground-truth (รวม hinge-motion end-to-end, RMSE ≤ 0.5 mm)
 ```
 
 ### COLMAP (Track A — S2)
@@ -135,8 +141,8 @@ colmap automatic_reconstructor --workspace_path output/colmap/ --image_path data
 | S1 | W2–3 | Curvature Module (κ₁,κ₂ + QEM + Density Map) | ✅ Done |
 | S2 | W4–5 | CG-Soup Init + DiffSoup Pipeline | 🔲 |
 | S3 | W6 | Regularization + Metrics (PSNR/SSIM/LPIPS) | 🔲 |
-| S4 | W7–8 | Marker Detection + 3D Localization + Scale Verify | 🟡 Code ✅ (12 มิ.ย. — รอข้อมูลคลินิก) |
-| S5 | W9–10 | SVD 6DOF + Registration | 🟡 Code ✅ (12 มิ.ย. — รอข้อมูลคลินิก) |
+| S4 | W7–8 | Marker Detection + 3D Localization + Scale Verify | 🟡 pipeline ✅ — ปรับ detector เป็น ring + auto-extract จาก PLY |
+| S5 | W9–10 | SVD 6DOF + Registration + JawMotion Visualization | 🟡 6DOF ✅ — visualization + orchestrator ยังไม่ทำ |
 | S6 | W11 | CI-TRANSFORM Export + Team 1 API + PDPA | 🔲 |
 | S7 | W12–13 | User Testing (≥10 volunteers) | 🔲 |
 | S8 | W14 | Performance Tuning + Final Demo | 🔲 |

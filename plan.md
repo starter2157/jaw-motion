@@ -1,7 +1,9 @@
 # Plan — CG-Soup (ใบหน้าทั้งหน้า) + JawTrack (Marker-Based)
 
-> อัปเดต 11 มิ.ย. 2569 | **Team 4** | รหัสโครงการ CP-2026-A4
+> อัปเดต 25 มิ.ย. 2569 | **Team 4** | รหัสโครงการ CP-2026-A4
 > เอกสารนี้คือแผนปฏิบัติงานจริง — ดู `docs/ARCHITECTURE.md` สำหรับ block diagram เต็ม
+>
+> 🎯 **โฟกัสปัจจุบัน = Track B (JawTrack)** — ดูส่วน "Track B — ทิศทางใหม่" ด้านล่าง
 
 ---
 
@@ -43,6 +45,35 @@
 
 ---
 
+## 🎯 Track B — ทิศทางใหม่ (อัปเดต 25 มิ.ย. 2569)
+
+### เป้าหมาย: ทำงานอัตโนมัติทั้งหมด (End-to-End)
+- **Input:** ไฟล์จากเครื่อง IntraOral โดยตรง — `.ply` (+ `.png` texture หากต้องใช้สี) + วิดีโอ iPhone TrueDepth
+- **Output:** **การแสดงผล JawMotion** (คล้าย MetiSmile / Modjaw)
+- **หลักการ:** ไม่ต้องมีไฟล์กลางที่ทำมือในปลายทาง — drop ไฟล์ → สั่งรันคำสั่งเดียว → ได้ผลลัพธ์
+
+### แบ่งงานเป็น 3 รูปแบบ (ทำเรียงลำดับ: 1 → 2 → 3)
+| # | รูปแบบ | สถานะโค้ด |
+|---|---|---|
+| 1 | Marker **ติดบนฟัน** (รูปแบบเดิม) | 🟡 pipeline 3D เสร็จ แต่ detector ต้องแก้ให้ตรงข้อมูลจริง |
+| 2 | Marker **ไม่ติดฟัน** (เช่น clutch/เฝือกครอบ) | ⬜ ใช้ pipeline 3D ร่วมได้ — ยังไม่เริ่มส่วนเฉพาะ |
+| 3 | **Photogrammetry / markerless** | ⬜ ยังไม่เริ่ม (พิจารณาภายหลัง) |
+
+### ข้อมูลจริงชุดแรก (`data/IntraOral_JawTrack/`, ได้รับ 25 มิ.ย.)
+ไฟล์: `2026-06-10_100_591-{Upper,Lower}Jaw.ply` + `.ply.png` texture
+- ✅ **หน่วย mm** (bbox ~70×62×30 mm) — pipeline scale ใช้ได้
+- ⚠️ **สีอยู่ใน texture PNG แยกไฟล์** (ไม่ใช่ vertex color) — ต้องโหลด `.png` คู่ `.ply`
+- ⚠️ **Marker = วงแหวนสีเข้ม (ดำ) มีรูตรงกลาง** บนผิวฟันด้านแก้ม ~4 จุด/ฟันล่าง — **ไม่ใช่จุดสีอิ่ม**
+
+### ช่องว่างที่ต้องแก้ (เริ่ม session ถัดไป — เน้นรูปแบบ 1 ก่อน)
+1. **Detector ปัจจุบัน (HSV ฟ้า/เขียว) ใช้ไม่ตรง** — marker จริงเป็นวงแหวนดำ ต้องเปลี่ยนเป็น **ring / shape-aware** ทั้งฝั่งสแกนและวิดีโอ
+2. **Auto-extract `dental_markers.json` จาก PLY** — ยังทำมือ; วิธีที่เหมาะ = ตรวจ ring บนภาพ texture 2D (Hough/template) แล้ว map UV→3D (threshold สีล้วนได้ 14–17 ก้อนปนเหงือก ไม่สะอาด)
+3. **Visualization / Orchestrator** — ยังไม่มี; output ตอนนี้เป็น `jaw_motion.json` (4×4 ต่อเฟรม) ยังไม่ใช่ภาพเคลื่อนไหว และยังไม่มีคำสั่งเดียว "IntraOral → JawMotion"
+
+> โค้ด Track B ปัจจุบันรวมอยู่ในโฟลเดอร์ `JawTrack/` (ย้ายจาก `src/` แล้ว)
+
+---
+
 ## สถานะปัจจุบัน (Sprint S1: 8–21 มิ.ย. 2569)
 
 | งาน | สถานะ |
@@ -51,8 +82,9 @@
 | `src/curvature_density.py` — principal curvatures + QEM + density map | ✅ เสร็จ (11 มิ.ย.) |
 | Verify density map บน max-planck + igea (จมูก/ปาก/หู = ร้อน) | ✅ ผ่าน |
 | แจ้งขอบเขต "ใบหน้า ไม่ใช่ฟัน" → อาจารย์ + Team 1 | 📝 ร่างพร้อม (ดู `docs/แจ้งขอบเขตใหม่_อาจารย์-Team1.md`) — **ยังไม่ส่ง** |
-| **Track B (คู่ขนาน):** โค้ด S4–S5 ครบ 5 โมดูล (`marker_detector`, `marker_localizer`, `scale_verify`, `jaw_tracker`, `registration`) | ✅ เสร็จ (12 มิ.ย.) — unit test 28 ตัวผ่านด้วยข้อมูลสังเคราะห์ |
-| รัน Track B กับข้อมูลจริง (Intraoral Scan WITH Markers + วิดีโอ TrueDepth) | ⬜ รอเก็บข้อมูลจากคลินิก |
+| **Track B (คู่ขนาน):** โค้ด 5 โมดูลใน `JawTrack/` (`marker_detector`, `marker_localizer`, `scale_verify`, `jaw_tracker`, `registration`) | 🟡 pipeline 3D + 28 unit test ผ่าน (สังเคราะห์) — **detector ต้องแก้ให้ตรงข้อมูลจริง** (ดู "Track B — ทิศทางใหม่") |
+| ได้รับสแกน IntraOral จริงชุดแรก (`data/IntraOral_JawTrack/`) | ✅ 25 มิ.ย. — texture PLY (mm) + marker วงแหวนดำ |
+| รัน Track B กับข้อมูลจริง (auto-extract marker + วิดีโอ TrueDepth) | ⬜ เริ่ม session ถัดไป — เริ่มรูปแบบ 1 |
 | ถ่ายภาพหน้า multi-view ≥ 40 มุม (ข้อมูลจริง) | ⬜ ยังไม่ได้ทำ |
 | รัน COLMAP บนภาพหน้าจริง | ⬜ รอภาพก่อน |
 | Verify density map บน mesh หน้าจริง | ⬜ รอ COLMAP |
@@ -90,8 +122,8 @@
 | **S1** | **W2–3 8–21 มิ.ย.** | **Curvature Analysis บน mesh หน้า** | **โมดูล + Density Map (จมูก/ปาก/หูร้อน)** | **⬤ กำลังทำ** |
 | S2 | W4–5 22 มิ.ย.–5 ก.ค. | CG-Soup Initialization + ต่อ DiffSoup | โมเดลหน้า CG-Soup < 5,000 สามเหลี่ยม | ⬜ |
 | S3 | W6 6–12 ก.ค. | Regularization + วัด PSNR/SSIM/LPIPS | รายงานผลโมเดล 3D | ⬜ |
-| S4 | W7–8 13–26 ก.ค. | Marker Detection + 3D Localization + Scale Verify | สคริปต์ตรวจจับ Marker + ผล Scale | 🟡 โค้ดเสร็จก่อนกำหนด (12 มิ.ย.) — รอข้อมูลคลินิก |
-| S5 | W9–10 27 ก.ค.–9 ส.ค. | 6DOF Rigid Body + Registration (Dental Frame) | โค้ด Transformation Matrix | 🟡 โค้ดเสร็จก่อนกำหนด (12 มิ.ย.) — รอข้อมูลคลินิก |
+| S4 | W7–8 13–26 ก.ค. | Marker Detection + 3D Localization + Scale Verify | สคริปต์ตรวจจับ Marker + ผล Scale | 🟡 pipeline เสร็จ — ปรับ detector เป็น ring + auto-extract จาก PLY (รูปแบบ 1) |
+| S5 | W9–10 27 ก.ค.–9 ส.ค. | 6DOF Rigid Body + Registration + **JawMotion Visualization** | โค้ด Transformation Matrix + การแสดงผล | 🟡 6DOF/registration เสร็จ — visualization + orchestrator ยังไม่ทำ |
 | S6 | W11 10–16 ส.ค. | CI-TRANSFORM Exporter + API Team 1 / Exocad | ส่งออก CI-TRANSFORM สำเร็จ | ⬜ |
 | S7 | W12–13 17–30 ส.ค. | ทดสอบอาสาสมัคร ≥ 10 คน: RMSE ≤ 0.5 มม., ≥ 30 fps | รายงานความแม่นยำ | ⬜ |
 | S8 | W14 31 ส.ค.–6 ก.ย. | Performance tuning + รายงาน + demo | ส่งมอบครบ | ⬜ |
