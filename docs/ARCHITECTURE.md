@@ -263,12 +263,15 @@ src/                        # Track A — CG-Soup (face reconstruction)
 └── ci_transform_export.py  [S6]   Serialize to CI-TRANSFORM JSON/XML
 
 JawTrack/                   # Track B — JawTrack (marker-based 6DOF)
-├── marker_detector.py      [S4 ✅] Detect Fiducial Dots in RGB frames
+├── extract_dental_markers.py [S4 ✅] Auto-extract 3D markers from textured PLY (vertex-color ring clustering)
+├── marker_detector.py      [S4 🟡] Detect markers in RGB frames (HSV; ring/shape-aware TODO)
 ├── marker_localizer.py     [S4 ✅] Back-project 2D → 3D using TrueDepth depth
 ├── scale_verify.py         [S4 ✅] Cross-check inter-marker distances ±0.1 mm
 ├── jaw_tracker.py          [S5 ✅] SVD-based 6DOF per frame
 ├── registration.py         [S5 ✅] Align face model + jaw motion to dental frame
-└── tests/test_track_b.py   [S4–S5 ✅] 28 synthetic-data tests
+├── visualize_jaw.py        [S5 ✅] Open3D JawMotion player + headless PNG render
+├── run_pipeline.py         [S5 ✅] One-command orchestrator (scan + video → JawMotion)
+└── tests/test_track_b.py   [S4–S5 ✅] 31 synthetic-data tests
 
 docs/
 ├── ARCHITECTURE.md         [S0 ✅] This document
@@ -292,7 +295,9 @@ data/
 
 | Blocker | Needed For | Status |
 |---|---|---|
-| Intraoral Scan WITH Markers | All of Track B | ⚠️ Verify if today's scan had markers |
+| Intraoral Scan WITH Markers | All of Track B | ✅ First scan received 2026-06-25 (`data/IntraOral_JawTrack/`) |
+| Lower-arch scan with ≥3 clear markers | Track B SVD (lower arch) | 🔴 Current scan extracts only 2 lower markers — rescan or geometry method 2 |
+| iPhone TrueDepth jaw video | Track B end-to-end (detect→track) | ❌ Not recorded yet |
 | Multi-view Face Photos | Track A | ❌ Not collected yet |
 | Zero Jaw Position from Team 1 API | Track C Registration | ❌ Need API contract |
 | Team 1 CI-TRANSFORM Spec | Track C Export | ❌ Need by S5 start |

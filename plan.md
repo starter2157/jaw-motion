@@ -55,7 +55,7 @@
 ### แบ่งงานเป็น 3 รูปแบบ (ทำเรียงลำดับ: 1 → 2 → 3)
 | # | รูปแบบ | สถานะโค้ด |
 |---|---|---|
-| 1 | Marker **ติดบนฟัน** (รูปแบบเดิม) | 🟡 pipeline 3D เสร็จ แต่ detector ต้องแก้ให้ตรงข้อมูลจริง |
+| 1 | Marker **ติดบนฟัน** (รูปแบบเดิม) | 🟢 auto-extract (PLY) + viz + orchestrator เสร็จ; เหลือ ring detector ฝั่งวิดีโอ (รอวิดีโอจริง) + ปม lower jaw 2 marker |
 | 2 | Marker **ไม่ติดฟัน** (เช่น clutch/เฝือกครอบ) | ⬜ ใช้ pipeline 3D ร่วมได้ — ยังไม่เริ่มส่วนเฉพาะ |
 | 3 | **Photogrammetry / markerless** | ⬜ ยังไม่เริ่ม (พิจารณาภายหลัง) |
 
@@ -65,10 +65,11 @@
 - ⚠️ **สีอยู่ใน texture PNG แยกไฟล์** (ไม่ใช่ vertex color) — ต้องโหลด `.png` คู่ `.ply`
 - ⚠️ **Marker = วงแหวนสีเข้ม (ดำ) มีรูตรงกลาง** บนผิวฟันด้านแก้ม ~4 จุด/ฟันล่าง — **ไม่ใช่จุดสีอิ่ม**
 
-### ช่องว่างที่ต้องแก้ (เริ่ม session ถัดไป — เน้นรูปแบบ 1 ก่อน)
-1. **Detector ปัจจุบัน (HSV ฟ้า/เขียว) ใช้ไม่ตรง** — marker จริงเป็นวงแหวนดำ ต้องเปลี่ยนเป็น **ring / shape-aware** ทั้งฝั่งสแกนและวิดีโอ
-2. **Auto-extract `dental_markers.json` จาก PLY** — ยังทำมือ; วิธีที่เหมาะ = ตรวจ ring บนภาพ texture 2D (Hough/template) แล้ว map UV→3D (threshold สีล้วนได้ 14–17 ก้อนปนเหงือก ไม่สะอาด)
-3. **Visualization / Orchestrator** — ยังไม่มี; output ตอนนี้เป็น `jaw_motion.json` (4×4 ต่อเฟรม) ยังไม่ใช่ภาพเคลื่อนไหว และยังไม่มีคำสั่งเดียว "IntraOral → JawMotion"
+### ช่องว่างที่ต้องแก้ (เน้นรูปแบบ 1) — อัปเดต 25 มิ.ย.
+1. ✅ **Auto-extract `dental_markers.json` จาก PLY** — เสร็จ (`extract_dental_markers.py`). วิธีที่ใช้จริง = **3D vertex-color clustering** (ไม่ใช่ ring 2D บน atlas เพราะ texture เป็น UV atlas แตกไทล์) → sample สี per-vertex → cluster ดำใน 3D + annulus check (รูสว่างกลางวง). ผล: **Upper 4 / Lower 2 marker**.
+2. ✅ **Visualization + Orchestrator** — เสร็จ (`visualize_jaw.py` Open3D player + headless render; `run_pipeline.py` คำสั่งเดียว scan+วิดีโอ→JawMotion, ข้าม stage ที่ยังไม่มี input). เทสต์รวม **31 ผ่าน**.
+3. 🔴 **ปม lower jaw**: เจอแค่ 2 marker (< 3 ที่ SVD ต้องการ) → ต้องสแกนใหม่ หรือทำ **method 2 (geometry/relief detection)** ตรวจ marker จากความนูนบน mesh (อิสระจาก texture) โดยเก็บ method สี (1) ไว้เทียบ.
+4. ⬜ **Ring detector ฝั่งวิดีโอ (Gap 1)**: `marker_detector.py` ยัง HSV — black ring ไม่มีสีแยก arch → ต้องใช้ geometry/tracking แยกบน-ล่าง. **รอวิดีโอ TrueDepth จริง** (ยังไม่ได้รับ).
 
 > โค้ด Track B ปัจจุบันรวมอยู่ในโฟลเดอร์ `JawTrack/` (ย้ายจาก `src/` แล้ว)
 
@@ -122,8 +123,8 @@
 | **S1** | **W2–3 8–21 มิ.ย.** | **Curvature Analysis บน mesh หน้า** | **โมดูล + Density Map (จมูก/ปาก/หูร้อน)** | **⬤ กำลังทำ** |
 | S2 | W4–5 22 มิ.ย.–5 ก.ค. | CG-Soup Initialization + ต่อ DiffSoup | โมเดลหน้า CG-Soup < 5,000 สามเหลี่ยม | ⬜ |
 | S3 | W6 6–12 ก.ค. | Regularization + วัด PSNR/SSIM/LPIPS | รายงานผลโมเดล 3D | ⬜ |
-| S4 | W7–8 13–26 ก.ค. | Marker Detection + 3D Localization + Scale Verify | สคริปต์ตรวจจับ Marker + ผล Scale | 🟡 pipeline เสร็จ — ปรับ detector เป็น ring + auto-extract จาก PLY (รูปแบบ 1) |
-| S5 | W9–10 27 ก.ค.–9 ส.ค. | 6DOF Rigid Body + Registration + **JawMotion Visualization** | โค้ด Transformation Matrix + การแสดงผล | 🟡 6DOF/registration เสร็จ — visualization + orchestrator ยังไม่ทำ |
+| S4 | W7–8 13–26 ก.ค. | Marker Detection + 3D Localization + Scale Verify | สคริปต์ตรวจจับ Marker + ผล Scale | 🟡 pipeline + auto-extract จาก PLY ✅ (Upper 4/Lower 2) — ring detector ฝั่งวิดีโอรอวิดีโอจริง |
+| S5 | W9–10 27 ก.ค.–9 ส.ค. | 6DOF Rigid Body + Registration + **JawMotion Visualization** | โค้ด Transformation Matrix + การแสดงผล | 🟡 6DOF/registration + viz (Open3D) + orchestrator ✅ — รอข้อมูลวิดีโอ end-to-end |
 | S6 | W11 10–16 ส.ค. | CI-TRANSFORM Exporter + API Team 1 / Exocad | ส่งออก CI-TRANSFORM สำเร็จ | ⬜ |
 | S7 | W12–13 17–30 ส.ค. | ทดสอบอาสาสมัคร ≥ 10 คน: RMSE ≤ 0.5 มม., ≥ 30 fps | รายงานความแม่นยำ | ⬜ |
 | S8 | W14 31 ส.ค.–6 ก.ย. | Performance tuning + รายงาน + demo | ส่งมอบครบ | ⬜ |

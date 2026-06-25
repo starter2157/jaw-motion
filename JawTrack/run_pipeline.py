@@ -1,0 +1,197 @@
+"""Track B orchestrator: IntraOral scan + iPhone video -> JawMotion (Gap 3).
+
+One command runs the whole Pattern-1 pipeline, calling each stage's library
+functions in-process (no shell glue):
+
+    PLY scans        --extract-->  dental_markers.json   (extract_dental_markers)
+    RGB video/frames --detect-->   detections.json       (marker_detector)
+    + depth + K      --localize--> points3d.json         (marker_localizer)
+    + dental markers --track-->    jaw_motion.json        (jaw_tracker, auto-label)
+    + scan meshes    --visualize-> Open3D window / PNGs   (visualize_jaw)
+
+Stages whose inputs are absent are skipped with a clear note, so the same
+command works both now (scans only -> markers + viz of any existing motion)
+and later when the TrueDepth recording arrives (full end-to-end).
+
+Note: the video stage still uses the HSV detector (Pattern-1 method 1). The
+dark-ring / relief detector (Gap 1) is pending real video — swap it in via
+--detector-config without changing this orchestrator.
+
+Usage:
+    python run_pipeline.py \
+        --upper-ply ../data/.../UpperJaw.ply --lower-ply ../data/.../LowerJaw.ply \
+        --video ../data/.../truedepth.mp4 --depth-dir ../data/.../depth \
+        --intrinsics ../data/.../intrinsics.json --out-dir ../output/run01 [--render]
+"""
+
+import argparse
+import json
+import os
+
+import numpy as np
+
+import extract_dental_markers as extract
+import jaw_tracker
+import marker_detector
+import marker_localizer
+import visualize_jaw
+
+
+def _log(stage: str, msg: str) -> None:
+    print(f"[{stage}] {msg}")
+
+
+def stage_markers(args, out_dir: str) -> str | None:
+    """Produce dental_markers.json from the scans, or reuse one provided."""
+    if args.dental_markers:
+        _log("markers", f"using provided {args.dental_markers}")
+        return args.dental_markers
+    if not (args.upper_ply and args.lower_ply):
+        _log("markers", "skipped (need --upper-ply and --lower-ply, or --dental-markers)")
+        return None
+
+    import trimesh
+    config = extract.ExtractConfig(expected_markers=args.expected_markers)
+    out = {}
+    for arch, path, prefix in (("upper", args.upper_ply, "U"),
+                               ("lower", args.lower_ply, "L")):
+        mesh = trimesh.load(path, process=False)
+        markers = extract.detect_markers(mesh, prefix, config)
+        out[arch] = extract.markers_to_dict(markers)
+        _log("markers", f"{arch}: {len(markers)} markers")
+        if len(markers) < jaw_tracker.MIN_MARKERS_PER_ARCH:
+            _log("markers", f"  WARNING: {arch} has < {jaw_tracker.MIN_MARKERS_PER_ARCH} "
+                            "markers — tracking will skip this arch (rescan needed)")
+    path = os.path.join(out_dir, "dental_markers.json")
+    with open(path, "w") as fh:
+        json.dump(out, fh, indent=2)
+    _log("markers", f"saved {path}")
+    return path
+
+
+def stage_detect(args, out_dir: str) -> str | None:
+    """Detect markers in the RGB video / frame directory."""
+    source = args.video or args.frames_dir
+    if not source:
+        _log("detect", "skipped (no --video / --frames-dir)")
+        return None
+    config = (marker_detector.DetectorConfig.from_json(args.detector_config)
+              if args.detector_config else marker_detector.DetectorConfig())
+    tracker = marker_detector.MarkerTracker(config.max_track_jump_px)
+    frames = []
+    for i, t_ms, bgr in marker_detector.iter_frames(source, args.fps):
+        if bgr is None:
+            continue
+        labeled = tracker.update(marker_detector.detect_in_frame(bgr, config))
+        frames.append({"frame": i, "t_ms": t_ms,
+                       "markers": [{"id": mid, "arch": d.arch, "u": d.u, "v": d.v,
+                                    "radius_px": d.radius_px, "score": d.score}
+                                   for mid, d in labeled]})
+    path = os.path.join(out_dir, "detections.json")
+    with open(path, "w") as fh:
+        json.dump({"frames": frames}, fh, indent=2)
+    n = sum(len(f["markers"]) for f in frames)
+    _log("detect", f"{n} detections over {len(frames)} frames -> {path}")
+    return path
+
+
+def stage_localize(args, detections_path: str, out_dir: str) -> str | None:
+    """Back-project detections to 3D camera-frame points using depth + K."""
+    if not detections_path:
+        _log("localize", "skipped (no detections)")
+        return None
+    if not (args.depth_dir and args.intrinsics):
+        _log("localize", "skipped (need --depth-dir and --intrinsics)")
+        return None
+    K = marker_localizer.CameraIntrinsics.from_json(args.intrinsics)
+    with open(detections_path) as fh:
+        frames = json.load(fh)["frames"]
+    rgb_size = tuple(args.rgb_size) if args.rgb_size else None
+    results = marker_localizer.localize_all(frames, args.depth_dir, args.depth_pattern,
+                                            K, rgb_size)
+    path = os.path.join(out_dir, "points3d.json")
+    with open(path, "w") as fh:
+        json.dump({"units": "mm", "coordinate_frame": "camera", "frames": results}, fh, indent=2)
+    n = sum(len(f["points"]) for f in results)
+    _log("localize", f"{n} points over {len(results)} frames -> {path}")
+    return path
+
+
+def stage_track(markers_path: str, points_path: str, out_dir: str) -> str | None:
+    """Solve per-frame 6DOF jaw motion (auto-labelled) -> jaw_motion.json."""
+    if not (markers_path and points_path):
+        _log("track", "skipped (need dental markers and points3d)")
+        return None
+    dental = jaw_tracker.load_labeled_points(markers_path)
+    with open(points_path) as fh:
+        frames = json.load(fh)["frames"]
+    try:
+        frames = jaw_tracker.relabel_frames(dental, frames)
+    except ValueError as exc:
+        _log("track", f"auto-label failed: {exc}")
+        return None
+    jaw_frames = jaw_tracker.track_jaw(dental, frames)
+    if not jaw_frames:
+        _log("track", "no frame had >= 3 markers on both arches")
+        return None
+    path = os.path.join(out_dir, "jaw_motion.json")
+    jaw_tracker.save_motion(jaw_frames, path)
+    rmse = [max(jf.upper.rmse_mm, jf.lower.rmse_mm) for jf in jaw_frames]
+    _log("track", f"{len(jaw_frames)} frames, median RMSE {np.median(rmse):.3f} mm -> {path}")
+    return path
+
+
+def stage_visualize(args, motion_path: str, markers_path: str) -> None:
+    """Open the viewer (or render PNGs) for the recovered motion."""
+    motion = motion_path or args.motion
+    if not motion:
+        _log("visualize", "skipped (no jaw_motion.json produced or provided)")
+        return
+    frames = visualize_jaw.load_motion(motion)
+    rel = visualize_jaw.relative_transforms(frames)
+    viz_args = argparse.Namespace(upper_ply=args.upper_ply, lower_ply=args.lower_ply,
+                                  markers=markers_path)
+    upper, lower = visualize_jaw.build_geometry(viz_args)
+    if args.render:
+        out = os.path.join(args.out_dir, "frames")
+        n = visualize_jaw.render_frames(upper, lower, rel, out)
+        _log("visualize", f"rendered {n} frames -> {out}")
+    else:
+        _log("visualize", f"opening viewer for {len(rel)} frames")
+        visualize_jaw.animate_interactive(upper, lower, rel, args.fps)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--upper-ply")
+    ap.add_argument("--lower-ply")
+    ap.add_argument("--dental-markers", help="reuse an existing dental_markers.json")
+    ap.add_argument("--expected-markers", type=int, default=extract.ExtractConfig.expected_markers)
+    ap.add_argument("--video")
+    ap.add_argument("--frames-dir")
+    ap.add_argument("--detector-config")
+    ap.add_argument("--depth-dir")
+    ap.add_argument("--intrinsics")
+    ap.add_argument("--depth-pattern", default="depth_{frame:06d}.npy")
+    ap.add_argument("--rgb-size", type=int, nargs=2, metavar=("W", "H"))
+    ap.add_argument("--motion", help="reuse an existing jaw_motion.json (skip earlier stages)")
+    ap.add_argument("--fps", type=float, default=30.0)
+    ap.add_argument("--out-dir", default="../output/run")
+    ap.add_argument("--render", action="store_true",
+                    help="headless: render PNG frames instead of opening a window")
+    ap.add_argument("--no-visualize", action="store_true")
+    args = ap.parse_args()
+
+    os.makedirs(args.out_dir, exist_ok=True)
+    markers_path = stage_markers(args, args.out_dir)
+    detections_path = stage_detect(args, args.out_dir)
+    points_path = stage_localize(args, detections_path, args.out_dir)
+    motion_path = stage_track(markers_path, points_path, args.out_dir)
+    if not args.no_visualize:
+        stage_visualize(args, motion_path, markers_path)
+    _log("done", f"outputs in {args.out_dir}")
+
+
+if __name__ == "__main__":
+    main()

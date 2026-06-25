@@ -364,3 +364,67 @@ class TestMarkerDetector:
 
         ids = sorted(mid for mid, _ in labeled)
         assert ids == ["upper_0", "upper_1"]
+
+
+# --- extract_dental_markers (scan-side auto-extract, Pattern 1) ---------------
+
+trimesh = pytest.importorskip("trimesh")
+from extract_dental_markers import (  # noqa: E402
+    ExtractConfig,
+    detect_markers,
+    min_pair_distance_mm,
+)
+
+
+def synthetic_ring_mesh(centers, ring_radius=1.5, n_ring=24, bg_grid=22):
+    """Flat textured-like mesh: dark rings with bright holes on a bright plane.
+
+    Each center gets a circle of dark vertices (the printed ring) plus one
+    bright vertex at the hole. A bright background grid makes the dark rings a
+    small minority so the percentile threshold isolates them. Colours are
+    greyscale (saturation 0), matching real neutral-black markers.
+    """
+    verts, colors = [], []
+    xs = np.linspace(-12, 12, bg_grid)
+    ys = np.linspace(-6, 6, bg_grid)
+    for x in xs:
+        for y in ys:
+            verts.append([x, y, 0.0])
+            colors.append([210, 210, 210, 255])
+    for cx, cy in centers:
+        for k in range(n_ring):
+            a = 2 * math.pi * k / n_ring
+            verts.append([cx + ring_radius * math.cos(a),
+                          cy + ring_radius * math.sin(a), 0.0])
+            colors.append([35, 35, 35, 255])          # dark ring
+        verts.append([cx, cy, 0.0])
+        colors.append([245, 245, 245, 255])           # bright hole
+    verts = np.array(verts, dtype=float)
+    faces = np.array([[0, 1, 2]])                     # dummy; verts read directly
+    return trimesh.Trimesh(vertices=verts, faces=faces,
+                           vertex_colors=np.array(colors, dtype=np.uint8),
+                           process=False)
+
+
+class TestExtractDentalMarkers:
+    def test_finds_both_rings_with_bright_holes(self):
+        mesh = synthetic_ring_mesh([(-5.0, 0.0), (5.0, 0.0)])
+        markers = detect_markers(mesh, "L", ExtractConfig(expected_markers=0))
+
+        assert [m.label for m in markers] == ["L1", "L2"]   # sorted left→right by x
+        assert markers[0].center[0] == pytest.approx(-5.0, abs=0.3)
+        assert markers[1].center[0] == pytest.approx(5.0, abs=0.3)
+        assert markers[0].hole_brightness > markers[0].ring_brightness
+
+    def test_rejects_solid_dark_blob_without_hole(self):
+        mesh = synthetic_ring_mesh([(0.0, 0.0)])
+        mesh.visual.vertex_colors[-1] = [35, 35, 35, 255]   # fill the hole -> no annulus
+        markers = detect_markers(mesh, "U", ExtractConfig(expected_markers=0))
+
+        assert markers == []
+
+    def test_min_pair_distance_matches_geometry(self):
+        mesh = synthetic_ring_mesh([(-5.0, 0.0), (5.0, 0.0)])
+        markers = detect_markers(mesh, "L", ExtractConfig(expected_markers=0))
+
+        assert min_pair_distance_mm(markers) == pytest.approx(10.0, abs=0.5)

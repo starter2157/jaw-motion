@@ -5,8 +5,10 @@ scipy>=1.10
 matplotlib>=3.7
 trimesh>=4.0
 
-# S4–S5 — Track B (JawTrack: marker detection → 6DOF)
+# S4–S5 — Track B (JawTrack: marker detection → 6DOF → JawMotion visualization)
 opencv-python>=4.8
+open3d>=0.18        # JawMotion visualization + headless render (visualize_jaw.py)
+# numpy/scipy/trimesh above are also used by extract_dental_markers.py
 
 # Dev / testing
 pytest>=8.0
@@ -14,4 +16,3 @@ pytest>=8.0
 # S2+ (DiffSoup / COLMAP pipeline) — uncomment when starting Sprint S2:
 # torch>=2.1
 # torchvision>=0.16
-# open3d>=0.18

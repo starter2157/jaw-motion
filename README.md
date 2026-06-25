@@ -44,12 +44,15 @@
 │   ├── diffsoup_pipeline.py     [S2]   DiffSoup optimization
 │   └── ci_transform_export.py   [S6]   CI-TRANSFORM JSON/XML export
 ├── JawTrack/                    Track B — JawTrack (marker-based 6DOF)
-│   ├── marker_detector.py       [S4 ✅ code] Detect markers in RGB frames
+│   ├── extract_dental_markers.py [S4 ✅] Auto-extract 3D markers from textured PLY
+│   ├── marker_detector.py       [S4 🟡] Detect markers in RGB frames (HSV; ring TODO)
 │   ├── marker_localizer.py      [S4 ✅ code] Back-project to 3D via TrueDepth
 │   ├── scale_verify.py          [S4 ✅ code] Verify inter-marker distances ±0.1mm
 │   ├── jaw_tracker.py           [S5 ✅ code] SVD 6DOF per frame
 │   ├── registration.py          [S5 ✅ code] Align to dental coordinate frame
-│   └── tests/test_track_b.py    [S4–S5 ✅] 28 synthetic-data tests
+│   ├── visualize_jaw.py         [S5 ✅] Open3D JawMotion player + headless render
+│   ├── run_pipeline.py          [S5 ✅] One-command orchestrator (scan+video→viz)
+│   └── tests/test_track_b.py    [S4–S5 ✅] 31 synthetic-data tests
 ├── data/
 │   ├── max-planck.obj           Demo mesh (S1 testing)
 │   └── igea.obj                 Demo mesh (S1 testing)
@@ -86,15 +89,35 @@ python src/curvature_density.py data/max-planck.obj --out-dir output/
 
 **เป้าหมาย:** ทำงานอัตโนมัติทั้งหมด — input = ไฟล์ IntraOral (`.ply` + `.png` texture) + วิดีโอ TrueDepth → output = **การแสดงผล JawMotion** (คล้าย MetiSmile) ทำเรียง 3 รูปแบบ: (1) marker ติดฟัน → (2) marker ไม่ติดฟัน → (3) markerless/photogrammetry
 
-**สถานะ:** pipeline 3D (localizer → scale_verify → jaw_tracker → registration) + 28 unit test ผ่านด้วยข้อมูลสังเคราะห์ ✅
-แต่ข้อมูลจริงชุดแรก (`data/IntraOral_JawTrack/`, 25 มิ.ย.) พบว่า **marker เป็นวงแหวนสีเข้ม** (ไม่ใช่จุดสี) และ **สีอยู่ใน texture PNG** → ตัว `marker_detector.py` (HSV) + การสกัด marker จาก PLY + visualization **ยังต้องพัฒนาต่อ** (ดู `plan.md` ส่วน "Track B — ทิศทางใหม่")
+**สถานะ (รูปแบบ 1, อัปเดต 25 มิ.ย.):**
+- ✅ **Auto-extract marker จาก PLY** (`extract_dental_markers.py`) — 3D vertex-color ring clustering + annulus check; ข้อมูลจริง **Upper เจอ 4 / Lower เจอ 2**
+- ✅ **Visualization + Orchestrator** (`visualize_jaw.py`, `run_pipeline.py`) — Open3D + คำสั่งเดียว scan→JawMotion (validate render แล้ว)
+- ✅ pipeline 3D (localizer → scale_verify → jaw_tracker → registration) + **31 unit test ผ่าน**
+- 🔴 **Lower jaw เจอแค่ 2 marker** (ต้องการ ≥3 สำหรับ SVD) → รอตัดสินใจสแกนใหม่ / method 2 (geometry)
+- ⬜ `marker_detector.py` ยังเป็น **HSV** — รอวิดีโอ TrueDepth จริงเพื่อทำ ring detector (Gap 1)
 
-คำสั่งด้านล่างคือ flow ปัจจุบัน (รูปแบบ 1) — `dental_markers.json` ยังทำมือชั่วคราว:
+คำสั่ง (รูปแบบ 1) — `dental_markers.json` สกัดอัตโนมัติแล้ว:
 
 ```bash
-pip install -r requirements.txt   # เพิ่ม opencv-python + pytest แล้ว
+pip install -r requirements.txt   # opencv-python, open3d, trimesh, pytest
 
-# B3a: ตรวจจับ marker จากวิดีโอ iPhone (จุดน้ำเงิน = ฟันบน, จุดเขียว = ฟันล่าง — ปรับ HSV ได้ผ่าน --config)
+# 🎯 One-command orchestrator: scan + วิดีโอ → JawMotion
+#    stage ที่ยังไม่มี input (วิดีโอ/depth) จะถูกข้ามพร้อมแจ้งเตือน
+python JawTrack/run_pipeline.py \
+    --upper-ply data/IntraOral_JawTrack/2026-06-10_100_591-UpperJaw.ply \
+    --lower-ply data/IntraOral_JawTrack/2026-06-10_100_591-LowerJaw.ply \
+    --video jaw_motion.mp4 --depth-dir data/session01/depth \
+    --intrinsics intrinsics.json --out-dir output/run01
+
+# --- หรือรันทีละ stage ---
+
+# B0: Auto-extract marker 3D จาก PLY (texture) → dental_markers.json
+python JawTrack/extract_dental_markers.py \
+    --upper data/IntraOral_JawTrack/2026-06-10_100_591-UpperJaw.ply \
+    --lower data/IntraOral_JawTrack/2026-06-10_100_591-LowerJaw.ply \
+    --out output/dental_markers.json --debug
+
+# B3a: ตรวจจับ marker จากวิดีโอ iPhone (HSV เดิม — รอปรับเป็น ring/shape-aware)
 python JawTrack/marker_detector.py jaw_motion.mp4 --out output/detections.json
 
 # B3b: Back-project 2D → 3D ด้วย depth map (.npy หน่วยเมตร) + intrinsics จาก ARKit
@@ -110,6 +133,11 @@ python JawTrack/jaw_tracker.py dental_markers.json output/points3d.json \
 
 # S5: Registration เข้า dental frame (รองรับ transform mesh ด้วย)
 python JawTrack/registration.py landmarks_cam.json landmarks_dental.json --out output/transform.json
+
+# S5: แสดงผล JawMotion (Open3D) — interactive หรือ --render-frames DIR สำหรับ headless
+python JawTrack/visualize_jaw.py output/jaw_motion.json \
+    --upper-ply data/IntraOral_JawTrack/2026-06-10_100_591-UpperJaw.ply \
+    --lower-ply data/IntraOral_JawTrack/2026-06-10_100_591-LowerJaw.ply
 ```
 
 `dental_markers.json` = ตำแหน่ง marker จาก Intraoral Scan (หน่วย mm):
@@ -118,7 +146,7 @@ python JawTrack/registration.py landmarks_cam.json landmarks_dental.json --out o
 ### Run Tests (Track B — ไม่ต้องใช้ข้อมูลคลินิก)
 
 ```bash
-pytest JawTrack/tests/ -v   # 28 tests: synthetic ground-truth (รวม hinge-motion end-to-end, RMSE ≤ 0.5 mm)
+pytest JawTrack/tests/ -v   # 31 tests: synthetic ground-truth (รวม hinge-motion end-to-end RMSE ≤ 0.5 mm + ring-marker extraction)
 ```
 
 ### COLMAP (Track A — S2)
@@ -141,8 +169,8 @@ colmap automatic_reconstructor --workspace_path output/colmap/ --image_path data
 | S1 | W2–3 | Curvature Module (κ₁,κ₂ + QEM + Density Map) | ✅ Done |
 | S2 | W4–5 | CG-Soup Init + DiffSoup Pipeline | 🔲 |
 | S3 | W6 | Regularization + Metrics (PSNR/SSIM/LPIPS) | 🔲 |
-| S4 | W7–8 | Marker Detection + 3D Localization + Scale Verify | 🟡 pipeline ✅ — ปรับ detector เป็น ring + auto-extract จาก PLY |
-| S5 | W9–10 | SVD 6DOF + Registration + JawMotion Visualization | 🟡 6DOF ✅ — visualization + orchestrator ยังไม่ทำ |
+| S4 | W7–8 | Marker Detection + 3D Localization + Scale Verify | 🟡 pipeline + auto-extract จาก PLY ✅ — ring detector (วิดีโอ) รอวิดีโอจริง |
+| S5 | W9–10 | SVD 6DOF + Registration + JawMotion Visualization | 🟡 6DOF + viz (Open3D) + orchestrator ✅ — รอข้อมูลวิดีโอ end-to-end |
 | S6 | W11 | CI-TRANSFORM Export + Team 1 API + PDPA | 🔲 |
 | S7 | W12–13 | User Testing (≥10 volunteers) | 🔲 |
 | S8 | W14 | Performance Tuning + Final Demo | 🔲 |
