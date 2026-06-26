@@ -34,7 +34,9 @@
   - depth = AVDepthData / ARKit `sceneDepth`/`capturedDepthData`; ต้องเซฟ **per-frame intrinsics** (`ARFrame.camera.intrinsics`) และ **เวลา** ทุกเฟรม
   - ถ้าแอปยังไม่มี → ต้องเขียน/หาแอปที่ export ได้ (ดู §8 format) **ก่อน** ลงคลินิก
 - **IntraOral scanner** (SHINING 3D หรือเทียบเท่า) ที่ export **PLY มี texture (mm)**
-- **Fiducial markers** ติดฟัน — วงแหวน/จุด ที่เห็นชัดทั้งในสแกนและในวิดีโอ (สีตัดกับฟัน, ผิวด้าน)
+- **Fiducial markers** ติดฟัน — **รุ่นใหม่ = โดมพิมพ์ 3 มิติ (relief + สี) ตาม `docs/printed_marker_spec.md`**
+  พิมพ์ทั้ง 2 แบบไปเทียบ: (A) สตั๊ดติดฟันรายจุด, (B) clip/splint พิมพ์รวม. โดมแก้ปม texture ของ marker flush เดิม
+  (ตรวจจากรูปทรงด้วย sphere-fit → ไม่พึ่ง texture, ขนาดโดม = ID). เตรียม+สแกนทดสอบ 1 ชิ้นก่อนผลิตจริง (เช็คการแยกขนาด)
 - **Checkerboard** พิมพ์บนแผ่นแข็งเรียบ (เช่น 9×6 ช่อง ช่องละ 25 mm) สำหรับ calibrate (ถ้าแอปไม่ส่ง intrinsics)
 - **(P2)** carrier/clutch ที่ผลิตตาม `docs/pattern2_carrier_spec.md` + ArUco ติดแล้ว
 - ขาตั้ง/ที่พิงศีรษะ, ไฟส่องสม่ำเสมอ (กันเงา/แสงสะท้อนบนฟัน), น้ำยาเป่าฟันแห้ง

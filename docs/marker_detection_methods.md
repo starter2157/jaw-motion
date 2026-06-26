@@ -35,9 +35,10 @@
 | **A2 — curvature-rim** | `detect_markers_curvature` (`--geometry-method curvature`) | ✅ เสร็จ + เทสต์ | 🔴 **รันจริงแล้ว: over-trigger 34/30, matched สี 0** |
 | **B1 — render-to-2D panorama** | `extract_markers_render2d.py` `detect_markers_render2d` (+ `run_pipeline --extract-method render2d`) | ✅ **จูนแล้ว (best)** | 🟢 **Upper 4/4 (Δ≤0.62mm), Lower 2/2 (Δ≤0.54mm), FP=0** หลังเพิ่ม merge-arcs + roundness gate 0.40 |
 | **C1 — multi-cue fusion (ensemble)** | `extract_markers_fusion.py` `detect_markers_fusion` (+ `run_pipeline --extract-method fusion`, default) | ✅ เสร็จ + เทสต์ | 🟢 **รันจริง: Upper 4/4 conf=1.0 (ทั้ง color+render2d ยืนยัน), Lower 2/2 conf=1.0** |
+| **SPH — sphere-fit (โดมพิมพ์ 3D)** | `extract_markers_sphere.py` `detect_markers_sphere` | ✅ เสร็จ + เทสต์ (synthetic) | ⏳ รอ marker โดมจริง — ออกแบบไว้แก้ปม flush: fit ทรงกลม → ID จากรัศมี, ไม่พึ่ง texture (ดู `docs/printed_marker_spec.md`) |
 | เปรียบเทียบ M1 vs M2 | `compare_methods()` + `run_pipeline.py --extract-method {color,relief,render2d,fusion,both}` | ✅ | fusion = default downstream; relief เป็น diagnostic เท่านั้น |
 
-> เทสต์รวม **42 ผ่าน** — รัน `cd JawTrack && /opt/miniconda3/envs/dent/bin/python -m pytest tests/ -q`
+> เทสต์รวม **77 ผ่าน** — รัน `cd JawTrack && /opt/miniconda3/envs/dent/bin/python -m pytest tests/ -q`
 > เลือก variant ของ method 2 ผ่าน `extract_markers_relief.py --method relief --geometry-method {single,bandpass,curvature}` (dispatcher `detect_markers_geometry`)
 > **นโยบาย: ไม่ลบวิธีไหนทิ้ง** ทุกวิธีอยู่หลัง flag `--method` / `--extract-method` เพื่อเทียบกันได้เสมอ
 
@@ -46,6 +47,7 @@
 ## แคตตาล็อกวิธี (รวมที่ทำแล้ว + ที่ยังเป็นไอเดีย)
 
 > 🔴 **บทสรุปจากข้อมูลจริง (2026-06-26): กลุ่ม A ทั้งกลุ่มเป็นทางตันสำหรับสแกนชุดนี้.** A0/A1/A2 รันจริงแล้ว over-trigger (19–34 จุด/arch) และ matched marker สี = **0** ทุกตัว → ยืนยันว่า marker ชุด 2026-06-10 เป็น**วงแหวนพิมพ์แบนเรียบ ไม่มีความนูนที่ใช้ได้** สัญญาณจริงอยู่ที่ **สี/texture**. ดังนั้นข้าม A3/A4 (geometry ล้วน) สำหรับ data ปัจจุบัน → ไปกลุ่ม B (render texture เป็น 2D) เป็นหลัก. กลุ่ม A จะกลับมามีค่าเฉพาะถ้าเปลี่ยนเป็น marker ปั๊มนูนในสแกนรอบหน้า.
+> ✅ **อัปเดต: ทีมตัดสินใจทำ marker โดมพิมพ์ 3D รุ่นใหม่ (2026-06-26)** → กลุ่ม A "กลับมามีค่า" ตามที่ทำนาย; เพิ่ม route **SPH (sphere-fit)** ที่ใช้ relief seed + sphere gate เป็นตัวแยก cusp (ดูตารางสถานะ + `docs/printed_marker_spec.md`).
 
 ### กลุ่ม A — ปรับ geometry ให้ scale/shape-selective
 
@@ -66,6 +68,11 @@
 **A4. RANSAC fit disc/annulus model**
 - ไอเดีย: fit รูปทรง marker ที่รู้ (แผ่นกลม r≈1.5 ยกจาก local plane) | ความแม่นสูงสุด ต้องมี init ดี
 - สัญญาณ: geometry | effort: กลาง-สูง
+
+**SPH. Sphere-fit บนโดมพิมพ์ 3D** — ✅ **ทำแล้ว** (`detect_markers_sphere`), synthetic-tested
+- ทำจริง: seed ด้วย relief/band-pass (เจอ blob นูน) → **fit ทรงกลม** ต่อ cluster (`fit_sphere`, algebraic LS) → gate ด้วย fit-residual + รัศมีที่คาด → **ID จากรัศมีความโค้ง (size class)**; center = sphere center (จุด 3D แข็ง)
+- 🔑 **sphere-fit คือ discriminator ที่ relief เดิมขาด:** cusp ฟัน fit ทรงกลมรัศมีที่คาดไม่ได้/residual สูง → ถูกตัด (กลุ่ม A กลับมาใช้ได้เมื่อ marker เป็น **โดมปั๊มนูนพิมพ์ 3D** ตามที่ทำนายไว้); ขนาดโดม = ID → แยก arch/จุด ไร้สี
+- เทสต์ 4 ตัว: fit คืน center/รัศมี/ residual≈0; ระบุโดมตามขนาด (ไม่ใช่ตำแหน่ง); ตัด cusp รัศมีผิด; ผิวเรียบ = 0 marker | next: รัน marker โดมจริง + ตั้ง `expected_radii_mm` จากที่วัด (ดู `docs/printed_marker_spec.md`)
 
 ### กลุ่ม B — reframe เป็น 2D (ปฏิบัติได้จริงสุด)
 

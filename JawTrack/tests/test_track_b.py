@@ -1110,3 +1110,73 @@ class TestDepthDirLoader:
         for jf in tracked:
             assert _angle_deg(jf.T_jaw[:3, :3], T_jaw[:3, :3]) < 1.5
             assert np.linalg.norm(jf.T_jaw[:3, 3] - T_jaw[:3, 3]) < 1.0
+
+
+# ----------------------------- extract_markers_sphere (3D-printed dome markers)
+
+from extract_markers_sphere import (  # noqa: E402
+    SphereConfig,
+    detect_markers_sphere,
+    fit_sphere,
+)
+
+
+def synthetic_dome_mesh(specs, plane_x=12.0, spacing=0.35):
+    """Plane z=0 with 3D-printed spherical-cap domes. Each spec = (cx, cy, R, a):
+    sphere radius of curvature R, base radius a; cap z(r)=sqrt(R^2-r^2)-sqrt(R^2-a^2).
+    Returns mesh + explicit +z normals (same dummy-face trick as the relief tests)."""
+    xs = np.arange(-plane_x, plane_x + spacing, spacing)
+    ys = np.arange(-6.0, 6.0 + spacing, spacing)
+    gx, gy = np.meshgrid(xs, ys)
+    pts = np.column_stack([gx.ravel(), gy.ravel(), np.zeros(gx.size)])
+    for cx, cy, R, a in specs:
+        r = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy)
+        on = r <= a
+        pts[on, 2] = np.sqrt(R ** 2 - r[on] ** 2) - np.sqrt(R ** 2 - a ** 2)
+    mesh = trimesh.Trimesh(vertices=pts, faces=np.array([[0, 1, 2]]), process=False)
+    normals = np.tile([0.0, 0.0, 1.0], (len(pts), 1))
+    return mesh, normals
+
+
+class TestSphereFitMarkers:
+    def test_fit_sphere_recovers_centre_and_radius(self):
+        rng = np.random.default_rng(11)
+        true_c, true_r = np.array([2.0, -3.0, 5.0]), 4.0
+        dirs = rng.normal(size=(200, 3))
+        dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+        pts = true_c + true_r * dirs
+        c, r, resid = fit_sphere(pts)
+        assert np.linalg.norm(c - true_c) < 1e-6
+        assert r == pytest.approx(true_r, abs=1e-6)
+        assert resid < 1e-6
+
+    def test_identifies_domes_by_size_not_position(self):
+        # radius classes (2,3,4); place them so SIZE order != x order to prove the
+        # id comes from the fitted radius, not left-to-right position
+        cfg = SphereConfig(expected_radii_mm=(2.0, 3.0, 4.0), radius_tol_mm=0.4)
+        mesh, normals = synthetic_dome_mesh([(-6.0, 0.0, 4.0, 1.6),    # biggest R, leftmost
+                                             (0.0, 0.0, 2.0, 1.6),     # smallest R, centre
+                                             (6.0, 0.0, 3.0, 1.6)])    # middle R, rightmost
+        markers = detect_markers_sphere(mesh, "U", cfg, normals=normals)
+        by_label = {m.label: m for m in markers}
+        assert set(by_label) == {"U1", "U2", "U3"}
+        assert by_label["U1"].radius_mm == pytest.approx(2.0, abs=0.4)  # class 0
+        assert by_label["U2"].radius_mm == pytest.approx(3.0, abs=0.4)  # class 1
+        assert by_label["U3"].radius_mm == pytest.approx(4.0, abs=0.4)  # class 2
+        # sphere centre sits under the cap apex: its x,y match the printed dome
+        assert by_label["U1"].center[0] == pytest.approx(0.0, abs=0.5)   # the R=2 dome
+        assert by_label["U3"].center[0] == pytest.approx(-6.0, abs=0.5)  # the R=4 dome
+
+    def test_sphere_gate_rejects_wrong_radius_cusp(self):
+        # a raised broad dome (R=8) seeds as a candidate but matches no size class
+        cfg = SphereConfig(expected_radii_mm=(2.0, 3.0), radius_tol_mm=0.4)
+        mesh, normals = synthetic_dome_mesh([(-5.0, 0.0, 2.0, 1.6),   # real marker
+                                             (5.0, 0.0, 8.0, 2.6)])   # cusp-like, wrong R
+        markers = detect_markers_sphere(mesh, "L", cfg, normals=normals)
+        assert [m.label for m in markers] == ["L1"]          # only the R=2 dome kept
+        assert markers[0].radius_mm == pytest.approx(2.0, abs=0.4)
+
+    def test_flat_surface_yields_no_domes(self):
+        cfg = SphereConfig(expected_radii_mm=(2.0, 3.0))
+        mesh, normals = synthetic_dome_mesh([])
+        assert detect_markers_sphere(mesh, "U", cfg, normals=normals) == []
