@@ -56,8 +56,8 @@
 | # | รูปแบบ | สถานะโค้ด |
 |---|---|---|
 | 1 | Marker **ติดบนฟัน** (รูปแบบเดิม) | 🟢 auto-extract (PLY) + viz + orchestrator เสร็จ; เหลือ ring detector ฝั่งวิดีโอ (รอวิดีโอจริง) + ปม lower jaw 2 marker |
-| 2 | Marker **ไม่ติดฟัน** (เช่น clutch/เฝือกครอบ) | ⬜ ใช้ pipeline 3D ร่วมได้ — ยังไม่เริ่มส่วนเฉพาะ |
-| 3 | **Photogrammetry / markerless** | ⬜ ยังไม่เริ่ม (พิจารณาภายหลัง) |
+| 2 | Marker **ไม่ติดฟัน** (เช่น clutch/เฝือกครอบ) | 🟡 เริ่มแล้ว: ออกแบบใช้ **ArUco coded markers** บน carrier → `marker_detector_aruco.py` + wire `run_pipeline --marker-mode aruco` + 4 tests (56 ผ่าน). ใช้ pipeline 3D ร่วม. เหลือ PnP/registration/ออกแบบ carrier จริง — ดู `docs/pattern2_remaining.md` |
+| 3 | **Photogrammetry / markerless** | 🟢 โค้ดครบถึงกำแพงข้อมูลจริง: แนวทาง **Depth-ICP mesh tracking** (IntraOral mesh บน/ล่างเป็น rigid template → ICP เข้า TrueDepth cloud ต่อเฟรม → jaw=inv(up)@lo). `markerless_icp.py` (P3-1 core ICP+`track_jaw_icp`) + `depth_cloud.py` (P3-2 depth→cloud+voxel+loader) + wire `run_pipeline --track-mode markerless` (P3-3) + 10 tests (73 ผ่าน). **ใช้รูปทรงล้วน ไม่พึ่ง texture → ไม่ติดปม lower scan**; verify template path บน mesh จริงแล้ว. เหลือ P3-4 robustness + รันจริง = ติด depth video — ดู `docs/pattern3_remaining.md` |
 
 ### ข้อมูลจริงชุดแรก (`data/IntraOral_JawTrack/`, ได้รับ 25 มิ.ย.)
 ไฟล์: `2026-06-10_100_591-{Upper,Lower}Jaw.ply` + `.ply.png` texture

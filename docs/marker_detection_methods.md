@@ -30,27 +30,34 @@
 | วิธี | ไฟล์ | สถานะ | ผลข้อมูลจริง |
 |---|---|---|---|
 | **M1 — สี (colour ring clustering)** | `JawTrack/extract_dental_markers.py` | ✅ เสร็จ + เทสต์ | Upper **4/4**, Lower **2/4** (texture ล่างเป็น mosaic noise) |
-| **M2 — ความนูน (single-scale relief)** | `JawTrack/extract_markers_relief.py` | ✅ เสร็จ + เทสต์ (4 เคส) | **over-trigger**: 23 upper / 28 lower, matched สี = **0** (จับ cusp ฟันแทน) |
-| เปรียบเทียบ M1 vs M2 | `compare_methods()` + `run_pipeline.py --extract-method {color,relief,both}` | ✅ | `both` ใช้ผลสี downstream, relief เป็น diagnostic |
+| **M2/A0 — ความนูน (single-scale relief)** | `extract_markers_relief.py` `detect_markers_relief` | ✅ เสร็จ + เทสต์ | **over-trigger**: 23 upper / 28 lower, matched สี = **0** (จับ cusp ฟันแทน) |
+| **A1 — band-pass relief (DoG)** | `detect_markers_bandpass` (`--geometry-method bandpass`) | ✅ เสร็จ + เทสต์ | 🔴 **รันจริงแล้ว: over-trigger 19/18, matched สี 0** |
+| **A2 — curvature-rim** | `detect_markers_curvature` (`--geometry-method curvature`) | ✅ เสร็จ + เทสต์ | 🔴 **รันจริงแล้ว: over-trigger 34/30, matched สี 0** |
+| **B1 — render-to-2D panorama** | `extract_markers_render2d.py` `detect_markers_render2d` (+ `run_pipeline --extract-method render2d`) | ✅ **จูนแล้ว (best)** | 🟢 **Upper 4/4 (Δ≤0.62mm), Lower 2/2 (Δ≤0.54mm), FP=0** หลังเพิ่ม merge-arcs + roundness gate 0.40 |
+| **C1 — multi-cue fusion (ensemble)** | `extract_markers_fusion.py` `detect_markers_fusion` (+ `run_pipeline --extract-method fusion`, default) | ✅ เสร็จ + เทสต์ | 🟢 **รันจริง: Upper 4/4 conf=1.0 (ทั้ง color+render2d ยืนยัน), Lower 2/2 conf=1.0** |
+| เปรียบเทียบ M1 vs M2 | `compare_methods()` + `run_pipeline.py --extract-method {color,relief,render2d,fusion,both}` | ✅ | fusion = default downstream; relief เป็น diagnostic เท่านั้น |
 
-> เทสต์รวม **35 ผ่าน** — รัน `cd JawTrack && /opt/miniconda3/envs/dent/bin/python -m pytest tests/ -q`
+> เทสต์รวม **42 ผ่าน** — รัน `cd JawTrack && /opt/miniconda3/envs/dent/bin/python -m pytest tests/ -q`
+> เลือก variant ของ method 2 ผ่าน `extract_markers_relief.py --method relief --geometry-method {single,bandpass,curvature}` (dispatcher `detect_markers_geometry`)
 > **นโยบาย: ไม่ลบวิธีไหนทิ้ง** ทุกวิธีอยู่หลัง flag `--method` / `--extract-method` เพื่อเทียบกันได้เสมอ
 
 ---
 
 ## แคตตาล็อกวิธี (รวมที่ทำแล้ว + ที่ยังเป็นไอเดีย)
 
+> 🔴 **บทสรุปจากข้อมูลจริง (2026-06-26): กลุ่ม A ทั้งกลุ่มเป็นทางตันสำหรับสแกนชุดนี้.** A0/A1/A2 รันจริงแล้ว over-trigger (19–34 จุด/arch) และ matched marker สี = **0** ทุกตัว → ยืนยันว่า marker ชุด 2026-06-10 เป็น**วงแหวนพิมพ์แบนเรียบ ไม่มีความนูนที่ใช้ได้** สัญญาณจริงอยู่ที่ **สี/texture**. ดังนั้นข้าม A3/A4 (geometry ล้วน) สำหรับ data ปัจจุบัน → ไปกลุ่ม B (render texture เป็น 2D) เป็นหลัก. กลุ่ม A จะกลับมามีค่าเฉพาะถ้าเปลี่ยนเป็น marker ปั๊มนูนในสแกนรอบหน้า.
+
 ### กลุ่ม A — ปรับ geometry ให้ scale/shape-selective
 
 **A0. Single-scale relief** — ✅ ทำแล้ว (M2). over-trigger บน cusp → เป็น baseline
 
-**A1. Band-pass relief (DoG บนผิว)**
-- ไอเดีย: `relief(รัศมีเล็ก) − relief(รัศมีใหญ่)` → ลบความโค้งสเกลฟันทิ้ง เหลือปุ่มสเกล marker
-- สัญญาณ: geometry (texture-independent) | แก้ปัญหา over-trigger ตรง ๆ | effort: ต่ำ (ต่อยอด M2)
+**A1. Band-pass relief (DoG บนผิว)** — ✅ **ทำแล้ว** (`detect_markers_bandpass`)
+- ทำจริง: `band(v) = (smooth_small − smooth_large)(v)·N` (difference-of-smoothings) → ลบความโค้งสเกลฟันทิ้ง เหลือปุ่มสเกล marker
+- เทสต์: เจอ disc สเกล-marker, baseline single-scale over-trigger บนโดม | next: รันข้อมูลจริง + tune radii
 
-**A2. Curvature-rim / closed-loop**
-- ไอเดีย: หา **วงปิดของ mean/Gaussian curvature สูง** (ขอบ sticker) ล้อมพื้นที่ curvature ต่ำ; cusp เป็นโดมเปิดไม่ใช่วงปิด
-- สัญญาณ: geometry | discriminative ดี | effort: กลาง
+**A2. Curvature-rim / closed-loop** — ✅ **ทำแล้ว** (`detect_markers_curvature`)
+- ทำจริง: normal-projected Laplacian `|(mean(neighbours)−v)·N|` → พุ่งที่ "ขอบยกเป็นขั้น" ของ sticker, ~0 บนผิวเรียบ/โดม cusp; cluster ขอบ → center = จุดกลาง disc
+- เทสต์: เจอ disc rim, ปฏิเสธโดม gentle, peak ที่ขอบ > 3× โดม | next: รันข้อมูลจริง; ต่อยอดเป็น closed-loop/annulus จริงได้
 
 **A3. Flat-top facet detector**
 - ไอเดีย: หา "เกาะแบน" (planar patch เล็ก ~3 มม.) ที่ล้อมด้วย rim; ฟันโค้งทุกที่ แผ่นแบนเล็กจึงผิดปกติ = marker
@@ -62,16 +69,16 @@
 
 ### กลุ่ม B — reframe เป็น 2D (ปฏิบัติได้จริงสุด)
 
-**B1. Render-to-2D แล้วตรวจในภาพ**
-- ไอเดีย: เรนเดอร์ mesh เป็นภาพ orthographic มุมแก้ม หลาย channel (สี + relief/normal-shading + curvature) → รัน **Hough circle / blob LoG-DoG / template match** ในภาพ 2D สะอาด → back-project กลับ 3D
-- ข้อดีใหญ่: **เลี่ยงปัญหา UV atlas แตกไทล์** (เรนเดอร์จาก geometry จริง ไม่ใช่ atlas) ซึ่งเคยทำให้ 2D ring detection พังตั้งแต่แรก; 2D คือที่ที่ "กลม+สเกล" ตรวจง่ายสุด
-- สัญญาณ: multimodal | effort: กลาง-สูง | **สะอาดสุดเชิงสถาปัตยกรรม**
+**B1. Render-to-2D แล้วตรวจในภาพ** — ✅ **ทำแล้ว** (`detect_markers_render2d`)
+- ทำจริง: ไม่ใช้ GL renderer — **rasterize colored vertices เป็น panorama** ที่ unroll arch (PCA occlusal frame → θ,height; outermost/buccal ชนะ z-buffer) + posmap เก็บ 3D ต่อ pixel → ตรวจวงแหวนดำใน 2D (connected-components + min-enclosing-circle radius + **PCA roundness** กัน arc ขาด/แนวเหงือก + absolute contrast gate กัน uniform region) → back-project center จาก posmap
+- ข้อดีใหญ่: **เลี่ยง UV atlas แตกไทล์**; marker เห็นชัดในภาพ 2D (ดู `output/panorama_*.png`); back-projection แม่น **Δ≤0.62mm vs สี**
+- 🟢 **ผลจริง: Upper 4/4, Lower 2/2 + candidate ที่ 3 ของล่าง** (อาจแก้ปม Lower<3 ได้) | next: triage extras (FP เหงือก vs marker จริง), tune ต่อ, fit arch curve เฉพาะฟัน (ตัด palate) เพิ่ม recall
 
 ### กลุ่ม C — รวมหลายสัญญาณ (robust สุด, reuse ของเดิม)
 
-**C1. Multi-cue fusion**
-- ไอเดีย: คะแนน candidate = ความเข้ม(สี) × relief สเกล-marker × ความกลม(circularity) → เก็บเฉพาะ peak; marker จริงต้อง "ดำ+นูนพอดีสเกล+กลม" พร้อมกัน, cusp ได้ relief แต่ตก circularity/สี
-- สัญญาณ: multimodal | reuse M1+M2 | effort: ต่ำ-กลาง | **คุ้มสุดระยะสั้น**
+**C1. Multi-cue fusion** — ✅ **ทำแล้ว** (`detect_markers_fusion`)
+- ทำจริง: **ensemble ของ M1(สี-3D) + B1(render2d)** — ไม่เอา relief (noise). รวม proposal 3D ที่อยู่ใกล้กัน (merge 2.5mm) → confidence = n_cues/2 (1.0 = ทั้งคู่ยืนยัน, 0.5 = วิธีเดียว). `--min-cues 2` = เก็บเฉพาะที่ทั้งคู่เห็น (precision), `1` = union (recall)
+- 🟢 **ผลจริง: Upper 4/4 conf=1.0, Lower 2/2 conf=1.0** (ทุกตัวยืนยันโดย 2 cue อิสระ, ตรงกัน <1mm) — รายงาน confidence ไม่มโน marker. ไม่กู้ posterior ล่าง (ไม่มีสัญญาณทั้ง 2 cue = ถูกต้อง)
 
 **C2. Spatial prior (arch-line)**
 - ไอเดีย: fit เส้นโค้ง arch → บังคับ marker อยู่ผิวแก้ม เรียงตามแนวฟัน ความสูงใกล้กัน → ตัด candidate นอกแนว
@@ -83,6 +90,10 @@
 - ติดที่ data: ตอนนี้สแกน label น้อยมาก ยังไม่คุ้ม | effort: สูง
 
 ---
+
+## 🔴 ข้อสรุปเรื่องจำนวน marker ขากรรไกรล่าง (2026-06-26)
+
+ตรวจ raw 3D dark-cluster ทั้ง mesh ล่างแล้ว (bypass panorama): **ล่างมี marker จริงแค่ 2 ตัว** (x≈−3.5, x≈1.2) + **1 ตัวจาง marginal** (x≈7.7, dark verts แค่ ~13, โผล่เฉพาะ percentile 15%). **ไม่มีตัวที่ 4** — ฟันกรามด้านหลัง (x>10) ไม่มี dark ring เลย. B1 (relaxed thresholds) ก็กู้ตัวที่ 3 ไม่ขึ้น (จางเกิน/อยู่โซน coverage ต่ำ). → **นี่คือข้อจำกัดของข้อมูล ไม่ใช่ของอัลกอริทึม**: ต้อง **สแกนล่างใหม่** ให้ได้ ≥3 marker ชัด ก่อนทำ SVD ต่อได้. บน = ครบ 4 (B1 4/4). 
 
 ## คำถามต้องเคลียร์กับคลินิก/ทีม (กำหนดว่าวิธีไหนจะเวิร์ก)
 

@@ -125,6 +125,69 @@ def match_by_geometry(template: dict[str, np.ndarray],
     return best
 
 
+def assign_arches(observed: dict[str, np.ndarray],
+                  dental: dict[str, dict[str, np.ndarray]]) -> dict[str, str]:
+    """Label colourless markers with their arch + dental id by geometry alone.
+
+    The video detector splits arches by marker colour (blue=upper, green=lower).
+    Black fiducial rings have no colour, so we instead assign each observed point
+    to "upper" or "lower" purely from geometry: match the observed set against one
+    arch's constellation (inter-marker distances), fit it rigidly, take the rest
+    for the other arch, and keep whichever ordering fits with the lowest total
+    rigid-fit RMSE. Returns {observed_id: dental_label} where the label (U*/L*)
+    encodes the arch.
+    """
+    best_cost, best_map = np.inf, None
+    for order in (("upper", "lower"), ("lower", "upper")):
+        remaining = dict(observed)
+        mapping: dict[str, str] = {}
+        cost, ok = 0.0, True
+        for arch in order:
+            if len(remaining) < MIN_MARKERS_PER_ARCH:
+                ok = False
+                break
+            try:
+                matched = match_by_geometry(dental[arch], remaining)
+            except ValueError:
+                ok = False
+                break
+            obs_by_label = {label: remaining[oid] for oid, label in matched.items()}
+            pose = solve_arch_pose(dental[arch], obs_by_label)
+            if pose is None:
+                ok = False
+                break
+            cost += pose.rmse_mm
+            mapping.update(matched)
+            for oid in matched:
+                remaining.pop(oid, None)
+        if ok and cost < best_cost:
+            best_cost, best_map = cost, mapping
+    if best_map is None:
+        raise ValueError("could not assign arches: need >= 3 markers per arch")
+    return best_map
+
+
+def relabel_frames_geometric(dental: dict[str, dict[str, np.ndarray]],
+                             frames: list[dict]) -> list[dict]:
+    """Like relabel_frames but for colourless detections (no upper_/lower_ id
+    prefix): the arch split itself is solved by geometry via assign_arches. The
+    mapping is fixed on the first frame with enough markers and applied to all
+    (tracker ids are stable)."""
+    mapping: dict[str, str] = {}
+    for f in frames:
+        points = {k: np.asarray(v, dtype=float) for k, v in f["points"].items()}
+        try:
+            mapping = assign_arches(points, dental)
+        except ValueError:
+            mapping = {}
+            continue
+        break
+    if not mapping:
+        raise ValueError("no frame has >= 3 markers per arch for geometric arch assignment")
+    return [{**f, "points": {mapping[k]: v for k, v in f["points"].items() if k in mapping}}
+            for f in frames]
+
+
 @dataclass(frozen=True)
 class JawFrame:
     frame: int

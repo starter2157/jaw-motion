@@ -30,11 +30,16 @@ import os
 
 import numpy as np
 
+import depth_cloud
 import extract_dental_markers as extract
+import extract_markers_fusion as extract_fusion
 import extract_markers_relief as extract_relief
+import extract_markers_render2d as extract_render2d
 import jaw_tracker
 import marker_detector
+import marker_detector_aruco
 import marker_localizer
+import markerless_icp
 import visualize_jaw
 
 
@@ -62,6 +67,20 @@ def stage_markers(args, out_dir: str) -> str | None:
             return extract.detect_markers(mesh, prefix, color_cfg), ""
         if method == "relief":
             return extract_relief.detect_markers_relief(mesh, prefix, relief_cfg), ""
+        if method == "render2d":
+            r2 = extract_render2d.detect_markers_render2d(
+                mesh, prefix, extract_render2d.Render2DConfig(
+                    expected_markers=args.expected_markers))
+            cm = extract.detect_markers(mesh, prefix, color_cfg)
+            cmp = extract_relief.compare_methods(cm, r2)
+            return r2, (f" [vs colour: colour={cmp['n_color']} matched={cmp['n_matched']} "
+                        f"maxΔ={cmp['max_match_dist_mm']:.2f}mm]")
+        if method == "fusion":
+            fm = extract_fusion.detect_markers_fusion(
+                mesh, prefix, extract_fusion.FusionConfig(
+                    expected_markers=args.expected_markers, min_cues=args.min_cues))
+            n_both = sum(1 for x in fm if x.n_cues == 2)
+            return fm, f" [fusion: {n_both}/{len(fm)} confirmed by both cues]"
         # both: run each and report agreement, but feed the *colour* result
         # downstream — on real teeth raw relief over-triggers on natural cusp
         # convexity, so it is a comparison/diagnostic here, not the source of
@@ -90,24 +109,48 @@ def stage_markers(args, out_dir: str) -> str | None:
     return path
 
 
+def _aruco_config_from_markers(markers_path: str):
+    """Pattern 2: derive which ArUco ids are upper/lower from the carrier file
+    (its keys ARE the marker ids), so no extra id args are needed."""
+    with open(markers_path) as fh:
+        carrier = json.load(fh)
+    return marker_detector_aruco.ArucoConfig(
+        upper_ids=tuple(int(k) for k in carrier.get("upper", {})),
+        lower_ids=tuple(int(k) for k in carrier.get("lower", {})))
+
+
 def stage_detect(args, out_dir: str) -> str | None:
     """Detect markers in the RGB video / frame directory."""
     source = args.video or args.frames_dir
     if not source:
         _log("detect", "skipped (no --video / --frames-dir)")
         return None
-    config = (marker_detector.DetectorConfig.from_json(args.detector_config)
-              if args.detector_config else marker_detector.DetectorConfig())
-    tracker = marker_detector.MarkerTracker(config.max_track_jump_px)
-    frames = []
-    for i, t_ms, bgr in marker_detector.iter_frames(source, args.fps):
-        if bgr is None:
-            continue
-        labeled = tracker.update(marker_detector.detect_in_frame(bgr, config))
-        frames.append({"frame": i, "t_ms": t_ms,
-                       "markers": [{"id": mid, "arch": d.arch, "u": d.u, "v": d.v,
-                                    "radius_px": d.radius_px, "score": d.score}
-                                   for mid, d in labeled]})
+
+    if args.marker_mode == "aruco":
+        if not args.dental_markers:
+            _log("detect", "skipped (aruco mode needs --dental-markers carrier file)")
+            return None
+        cfg = _aruco_config_from_markers(args.dental_markers)
+        frames = []
+        for i, t_ms, bgr in marker_detector.iter_frames(source, args.fps):
+            if bgr is None:
+                continue
+            dets = marker_detector_aruco.detect_aruco(bgr, cfg)
+            frames.append({"frame": i, "t_ms": t_ms,
+                           "markers": marker_detector_aruco.detections_to_markers(dets)})
+    else:
+        config = (marker_detector.DetectorConfig.from_json(args.detector_config)
+                  if args.detector_config else marker_detector.DetectorConfig())
+        tracker = marker_detector.MarkerTracker(config.max_track_jump_px)
+        frames = []
+        for i, t_ms, bgr in marker_detector.iter_frames(source, args.fps):
+            if bgr is None:
+                continue
+            labeled = tracker.update(marker_detector.detect_in_frame(bgr, config))
+            frames.append({"frame": i, "t_ms": t_ms,
+                           "markers": [{"id": mid, "arch": d.arch, "u": d.u, "v": d.v,
+                                        "radius_px": d.radius_px, "score": d.score}
+                                       for mid, d in labeled]})
     path = os.path.join(out_dir, "detections.json")
     with open(path, "w") as fh:
         json.dump({"frames": frames}, fh, indent=2)
@@ -146,11 +189,25 @@ def stage_track(markers_path: str, points_path: str, out_dir: str) -> str | None
     dental = jaw_tracker.load_labeled_points(markers_path)
     with open(points_path) as fh:
         frames = json.load(fh)["frames"]
+    # Pattern 2 (ArUco): ids already ARE the carrier labels -> no relabel.
+    # Pattern 1 colour detector tags arch in the id (upper_/lower_) -> relabel by
+    # geometry within the tagged arch. Colourless ring detector -> geometric arch
+    # assignment too.
+    first_pts = next((f["points"] for f in frames if f.get("points")), {})
+    carrier_labels = set(dental["upper"]) | set(dental["lower"])
     try:
-        frames = jaw_tracker.relabel_frames(dental, frames)
+        if set(first_pts) & carrier_labels:
+            mode = "ids already carrier labels (no relabel)"
+        elif any(k.startswith(("upper", "lower")) for k in first_pts):
+            frames = jaw_tracker.relabel_frames(dental, frames)
+            mode = "relabel by id prefix"
+        else:
+            frames = jaw_tracker.relabel_frames_geometric(dental, frames)
+            mode = "relabel by geometry"
     except ValueError as exc:
         _log("track", f"auto-label failed: {exc}")
         return None
+    _log("track", f"arch labelling: {mode}")
     jaw_frames = jaw_tracker.track_jaw(dental, frames)
     if not jaw_frames:
         _log("track", "no frame had >= 3 markers on both arches")
@@ -159,6 +216,49 @@ def stage_track(markers_path: str, points_path: str, out_dir: str) -> str | None
     jaw_tracker.save_motion(jaw_frames, path)
     rmse = [max(jf.upper.rmse_mm, jf.lower.rmse_mm) for jf in jaw_frames]
     _log("track", f"{len(jaw_frames)} frames, median RMSE {np.median(rmse):.3f} mm -> {path}")
+    return path
+
+
+def stage_track_markerless(args, out_dir: str) -> str | None:
+    """Pattern 3: markerless jaw motion by ICP of the arch meshes onto per-frame
+    depth clouds — no marker extraction, no detection, no localization stages."""
+    if not (args.upper_ply and args.lower_ply):
+        _log("track", "markerless skipped (need --upper-ply and --lower-ply meshes)")
+        return None
+    if not (args.depth_dir and args.intrinsics):
+        _log("track", "markerless skipped (need --depth-dir and --intrinsics)")
+        return None
+
+    import trimesh
+    K = marker_localizer.CameraIntrinsics.from_json(args.intrinsics)
+    # arch meshes are 130-170k vertices; voxel-thin them to keep ICP fast
+    up = depth_cloud.voxel_downsample(
+        np.asarray(trimesh.load(args.upper_ply, process=False).vertices), args.template_voxel_mm)
+    lo = depth_cloud.voxel_downsample(
+        np.asarray(trimesh.load(args.lower_ply, process=False).vertices), args.template_voxel_mm)
+    _log("track", f"templates: upper={len(up)} lower={len(lo)} pts "
+                  f"(voxel {args.template_voxel_mm} mm)")
+
+    z_range = tuple(args.z_range) if args.z_range else None
+    frames = depth_cloud.clouds_from_depth_dir(
+        args.depth_dir, args.depth_pattern, K, z_range_mm=z_range,
+        voxel_mm=args.cloud_voxel_mm, fps=args.fps)
+    if not frames:
+        _log("track", f"markerless skipped (no depth maps matched {args.depth_pattern})")
+        return None
+
+    cfg = markerless_icp.ICPConfig(max_corr_dist_mm=args.icp_max_corr_mm)
+    jaw_frames = markerless_icp.track_jaw_icp(up, lo, frames, cfg,
+                                              rmse_gate_mm=args.icp_rmse_gate_mm)
+    if not jaw_frames:
+        _log("track", "markerless: no frame registered on both arches "
+                      "(check seed pose / depth range / overlap)")
+        return None
+    path = os.path.join(out_dir, "jaw_motion.json")
+    jaw_tracker.save_motion(jaw_frames, path)
+    rmse = [max(jf.upper.rmse_mm, jf.lower.rmse_mm) for jf in jaw_frames]
+    _log("track", f"markerless ICP: {len(jaw_frames)}/{len(frames)} frames, "
+                  f"median fit RMSE {np.median(rmse):.3f} mm -> {path}")
     return path
 
 
@@ -188,12 +288,37 @@ def main() -> None:
     ap.add_argument("--upper-ply")
     ap.add_argument("--lower-ply")
     ap.add_argument("--dental-markers", help="reuse an existing dental_markers.json")
-    ap.add_argument("--extract-method", choices=["color", "relief", "both"], default="both",
-                    help="scan marker extractor: color (method 1), relief/convexity "
-                         "(method 2), or both (compare, use whichever finds more)")
+    ap.add_argument("--extract-method",
+                    choices=["color", "relief", "render2d", "fusion", "both"],
+                    default="fusion",
+                    help="scan marker extractor: color (M1), relief/convexity (M2), "
+                         "render2d (B1: panorama 2D ring detect), fusion (C1: ensemble "
+                         "of colour+render2d with confidence — default/best), or both "
+                         "(compare colour vs relief)")
+    ap.add_argument("--min-cues", type=int, default=1,
+                    help="fusion: keep markers backed by >= this many detectors (1 or 2)")
     ap.add_argument("--expected-markers", type=int, default=extract.ExtractConfig.expected_markers)
     ap.add_argument("--video")
     ap.add_argument("--frames-dir")
+    ap.add_argument("--track-mode", choices=["marker", "markerless"], default="marker",
+                    help="marker: fiducial pipeline (Pattern 1/2). markerless: Pattern 3 "
+                         "Depth-ICP — register the arch meshes onto per-frame depth clouds, "
+                         "no markers/detection/localization (needs --upper/lower-ply, "
+                         "--depth-dir, --intrinsics)")
+    ap.add_argument("--marker-mode", choices=["ring", "aruco"], default="ring",
+                    help="video marker detector: ring (Pattern 1, dots on teeth) or "
+                         "aruco (Pattern 2, coded markers on a carrier — ids from "
+                         "the --dental-markers carrier file)")
+    ap.add_argument("--template-voxel-mm", type=float, default=0.8,
+                    help="markerless: voxel size to thin the arch mesh templates")
+    ap.add_argument("--cloud-voxel-mm", type=float, default=0.8,
+                    help="markerless: voxel size to downsample each depth cloud")
+    ap.add_argument("--z-range", type=float, nargs=2, metavar=("ZMIN_MM", "ZMAX_MM"),
+                    help="markerless: keep only depth in this mm band (cuts background)")
+    ap.add_argument("--icp-max-corr-mm", type=float, default=3.0,
+                    help="markerless: reject ICP correspondences farther than this")
+    ap.add_argument("--icp-rmse-gate-mm", type=float, default=None,
+                    help="markerless: skip frames whose ICP fit RMSE exceeds this")
     ap.add_argument("--detector-config")
     ap.add_argument("--depth-dir")
     ap.add_argument("--intrinsics")
@@ -208,10 +333,15 @@ def main() -> None:
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
-    markers_path = stage_markers(args, args.out_dir)
-    detections_path = stage_detect(args, args.out_dir)
-    points_path = stage_localize(args, detections_path, args.out_dir)
-    motion_path = stage_track(markers_path, points_path, args.out_dir)
+    if args.track_mode == "markerless":
+        # Pattern 3: meshes + depth -> motion directly; no marker/detect/localize.
+        markers_path = None
+        motion_path = stage_track_markerless(args, args.out_dir)
+    else:
+        markers_path = stage_markers(args, args.out_dir)
+        detections_path = stage_detect(args, args.out_dir)
+        points_path = stage_localize(args, detections_path, args.out_dir)
+        motion_path = stage_track(markers_path, points_path, args.out_dir)
     if not args.no_visualize:
         stage_visualize(args, motion_path, markers_path)
     _log("done", f"outputs in {args.out_dir}")

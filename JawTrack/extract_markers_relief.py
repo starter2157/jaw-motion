@@ -74,6 +74,13 @@ class ReliefConfig:
     min_extent_mm: float = 1.0         # reject specks
     max_extent_mm: float = 5.5         # reject ridges/edges (caps are ~3 mm)
     expected_markers: int = 4          # keep the N best clusters per arch (0 = all)
+    # --- method-2 variants (see detect_markers_geometry) ---
+    mode: str = "single"               # single (A0) | bandpass (A1) | curvature (A2)
+    small_radius_mm: float = 1.0       # A1: fine smoothing scale (~ marker radius)
+    large_radius_mm: float = 5.0       # A1: coarse scale (tooth curvature) to subtract
+    curvature_radius_mm: float = 0.8   # A2: neighbourhood for the edge high-pass
+    curvature_percentile: float = 95.0  # A2: keep vertices sharper than this
+    min_curvature_mm: float = 0.02     # A2: absolute floor so a flat scan yields nothing
 
 
 @dataclass(frozen=True)
@@ -109,23 +116,65 @@ def vertex_relief(mesh: trimesh.Trimesh, smooth_radius_mm: float,
     return relief
 
 
-def detect_markers_relief(mesh: trimesh.Trimesh, arch_prefix: str,
-                          config: ReliefConfig,
-                          normals: np.ndarray | None = None) -> list[ReliefMarker]:
-    """Locate raised-cap markers on one arch mesh; labels sorted left→right by x."""
-    V = mesh.vertices.view(np.ndarray)
-    relief = vertex_relief(mesh, config.smooth_radius_mm, normals)
+def _smoothed_positions(V: np.ndarray, tree: cKDTree, radius_mm: float) -> np.ndarray:
+    """Per-vertex mean of neighbours within radius (a surface low-pass)."""
+    P = V.copy()
+    for i, idx in enumerate(tree.query_ball_point(V, radius_mm, workers=-1)):
+        if idx:
+            P[i] = V[idx].mean(axis=0)
+    return P
 
-    thr = max(float(np.percentile(relief, config.relief_percentile)),
-              config.min_relief_mm)
-    raised_idx = np.flatnonzero(relief >= thr)
-    if len(raised_idx) < config.min_cluster_verts:
+
+def vertex_bandpass(mesh: trimesh.Trimesh, small_radius_mm: float,
+                    large_radius_mm: float,
+                    normals: np.ndarray | None = None) -> np.ndarray:
+    """A1 — band-pass relief (difference-of-smoothings, DoG on the surface).
+
+    band(v) = (smooth_small(v) - smooth_large(v)) · N(v). A marker-scale cap
+    differs between the two smoothing scales → strong signal; a gentle cusp dome
+    looks the same at both scales → ~0. This is the fix for single-scale relief
+    over-triggering on natural tooth curvature.
+    """
+    V = mesh.vertices.view(np.ndarray)
+    N = mesh.vertex_normals if normals is None else np.asarray(normals, dtype=float)
+    tree = cKDTree(V)
+    p_small = _smoothed_positions(V, tree, small_radius_mm)
+    p_large = _smoothed_positions(V, tree, large_radius_mm)
+    return np.einsum("ij,ij->i", p_small - p_large, N)
+
+
+def vertex_curvature(mesh: trimesh.Trimesh, radius_mm: float,
+                     normals: np.ndarray | None = None) -> np.ndarray:
+    """A2 — normal-projected Laplacian |(mean(neighbours) - v) · N(v)| (mm).
+
+    A high-pass that peaks on the sticker's sharp raised rim (a height step along
+    the normal) and stays ~0 on flat enamel and on smooth cusp domes — so it keys
+    on the marker *edge*, the feature teeth don't have. Projecting onto the normal
+    (rather than the full 3-D Laplacian) ignores purely in-plane neighbour
+    asymmetry, e.g. at a mesh boundary, which is not real curvature.
+    """
+    V = mesh.vertices.view(np.ndarray)
+    N = mesh.vertex_normals if normals is None else np.asarray(normals, dtype=float)
+    tree = cKDTree(V)
+    laplacian = _smoothed_positions(V, tree, radius_mm) - V
+    return np.abs(np.einsum("ij,ij->i", laplacian, N))
+
+
+def _markers_from_scores(V: np.ndarray, scores: np.ndarray, thr: float,
+                         arch_prefix: str, config: ReliefConfig) -> list[ReliefMarker]:
+    """Cluster the above-threshold vertices into size-filtered markers.
+
+    Shared core for every method-2 variant: a per-vertex score + a threshold in,
+    labelled markers out. Centre = cluster centroid (the disc centre, whether the
+    score lights up the whole cap or just its rim)."""
+    hot_idx = np.flatnonzero(scores >= thr)
+    if len(hot_idx) < config.min_cluster_verts:
         return []
 
-    labels = _cluster_labels(V[raised_idx], config.cluster_link_mm)
+    labels = _cluster_labels(V[hot_idx], config.cluster_link_mm)
     candidates: list[ReliefMarker] = []
     for c in np.unique(labels):
-        members = raised_idx[labels == c]
+        members = hot_idx[labels == c]
         if len(members) < config.min_cluster_verts:
             continue
         pts = V[members]
@@ -135,9 +184,9 @@ def detect_markers_relief(mesh: trimesh.Trimesh, arch_prefix: str,
             continue
         candidates.append(ReliefMarker(
             label="", center=pts.mean(axis=0), n_verts=len(members),
-            extent_mm=extent, relief_mm=float(relief[members].mean())))
+            extent_mm=extent, relief_mm=float(scores[members].mean())))
 
-    # keep the N most-raised, then label left→right by x (matches colour method)
+    # keep the N strongest, then label left→right by x (matches colour method)
     candidates.sort(key=lambda m: -m.relief_mm)
     if config.expected_markers > 0:
         candidates = candidates[:config.expected_markers]
@@ -146,6 +195,59 @@ def detect_markers_relief(mesh: trimesh.Trimesh, arch_prefix: str,
                          n_verts=m.n_verts, extent_mm=m.extent_mm,
                          relief_mm=m.relief_mm)
             for i, m in enumerate(candidates)]
+
+
+def detect_markers_relief(mesh: trimesh.Trimesh, arch_prefix: str,
+                          config: ReliefConfig,
+                          normals: np.ndarray | None = None) -> list[ReliefMarker]:
+    """A0 — single-scale relief. Locate raised-cap markers; labels L→R by x."""
+    V = mesh.vertices.view(np.ndarray)
+    scores = vertex_relief(mesh, config.smooth_radius_mm, normals)
+    thr = max(float(np.percentile(scores, config.relief_percentile)),
+              config.min_relief_mm)
+    return _markers_from_scores(V, scores, thr, arch_prefix, config)
+
+
+def detect_markers_bandpass(mesh: trimesh.Trimesh, arch_prefix: str,
+                            config: ReliefConfig,
+                            normals: np.ndarray | None = None) -> list[ReliefMarker]:
+    """A1 — band-pass relief; rejects gentle cusp curvature that A0 over-triggers on."""
+    V = mesh.vertices.view(np.ndarray)
+    scores = vertex_bandpass(mesh, config.small_radius_mm, config.large_radius_mm,
+                             normals)
+    thr = max(float(np.percentile(scores, config.relief_percentile)),
+              config.min_relief_mm)
+    return _markers_from_scores(V, scores, thr, arch_prefix, config)
+
+
+def detect_markers_curvature(mesh: trimesh.Trimesh, arch_prefix: str,
+                             config: ReliefConfig,
+                             normals: np.ndarray | None = None) -> list[ReliefMarker]:
+    """A2 — curvature-rim; keys on the sticker's sharp raised edge."""
+    V = mesh.vertices.view(np.ndarray)
+    scores = vertex_curvature(mesh, config.curvature_radius_mm, normals)
+    thr = max(float(np.percentile(scores, config.curvature_percentile)),
+              config.min_curvature_mm)
+    return _markers_from_scores(V, scores, thr, arch_prefix, config)
+
+
+GEOMETRY_METHODS = {
+    "single": detect_markers_relief,        # A0
+    "bandpass": detect_markers_bandpass,    # A1
+    "curvature": detect_markers_curvature,  # A2
+}
+
+
+def detect_markers_geometry(mesh: trimesh.Trimesh, arch_prefix: str,
+                            config: ReliefConfig,
+                            normals: np.ndarray | None = None) -> list[ReliefMarker]:
+    """Dispatch to the method-2 variant named by config.mode (kept side-by-side)."""
+    try:
+        detector = GEOMETRY_METHODS[config.mode]
+    except KeyError:
+        raise ValueError(f"unknown geometry mode {config.mode!r}; "
+                         f"choose from {sorted(GEOMETRY_METHODS)}")
+    return detector(mesh, arch_prefix, config, normals)
 
 
 def compare_methods(color_markers: list, relief_markers: list,
@@ -202,6 +304,8 @@ def main() -> None:
                     help="written for --method relief or both (relief result)")
     ap.add_argument("--method", choices=["relief", "color", "both"], default="relief",
                     help="relief (method 2), color (method 1), or both side-by-side")
+    ap.add_argument("--geometry-method", choices=list(GEOMETRY_METHODS), default="single",
+                    help="method-2 variant: single (A0), bandpass (A1), curvature (A2)")
     ap.add_argument("--expected", type=int, default=ReliefConfig.expected_markers,
                     help="markers expected per arch (0 = keep all that pass)")
     ap.add_argument("--smooth-radius", type=float,
@@ -213,7 +317,8 @@ def main() -> None:
 
     relief_cfg = ReliefConfig(expected_markers=args.expected,
                               smooth_radius_mm=args.smooth_radius,
-                              relief_percentile=args.relief_percentile)
+                              relief_percentile=args.relief_percentile,
+                              mode=args.geometry_method)
     color_cfg = ExtractConfig(expected_markers=args.expected)
 
     relief_out: dict[str, dict] = {}
@@ -222,7 +327,7 @@ def main() -> None:
         cmarks: list = []
         rmarks: list = []
         if args.method in ("relief", "both"):
-            rmarks = detect_markers_relief(mesh, prefix, relief_cfg)
+            rmarks = detect_markers_geometry(mesh, prefix, relief_cfg)
             relief_out[arch] = markers_to_dict(rmarks)
         if args.method in ("color", "both"):
             cmarks = detect_markers(mesh, prefix, color_cfg)

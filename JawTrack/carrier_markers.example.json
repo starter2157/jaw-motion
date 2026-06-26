@@ -1,0 +1,15 @@
+{
+  "_comment": "Pattern 2 carrier marker geometry (mm, dental frame). Same schema as dental_markers.json but keyed by ArUco marker id. upper-carrier ids vs lower-carrier ids are split by which object they sit on; run_pipeline --marker-mode aruco derives the id->arch map from these keys. Replace with the real carrier's calibrated/manufactured layout. Example: two 4-marker plates ~10 mm apart.",
+  "upper": {
+    "0": [-15.0, 0.0, 5.0],
+    "1": [-5.0, 8.0, 2.0],
+    "2": [5.0, 8.0, 2.0],
+    "3": [15.0, 0.0, 5.0]
+  },
+  "lower": {
+    "10": [-14.0, -2.0, -5.0],
+    "11": [-4.0, 6.0, -8.0],
+    "12": [6.0, 6.0, -8.0],
+    "13": [14.0, -2.0, -5.0]
+  }
+}

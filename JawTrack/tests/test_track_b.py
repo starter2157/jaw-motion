@@ -18,9 +18,11 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from jaw_tracker import (  # noqa: E402
+    assign_arches,
     invert,
     match_by_geometry,
     relabel_frames,
+    relabel_frames_geometric,
     rigid_transform_svd,
     solve_arch_pose,
     to_homogeneous,
@@ -130,6 +132,54 @@ class TestArchPose:
     def test_none_when_markers_missing(self):
         observed = {"U1": UPPER["U1"], "U2": UPPER["U2"]}
         assert solve_arch_pose(UPPER, observed) is None
+
+
+# asymmetric layouts so distance-matching is unambiguous (no mirror symmetry)
+AU = {"U1": np.array([-15.0, 0.0, 5.0]), "U2": np.array([-4.0, 8.0, 2.0]),
+      "U3": np.array([6.0, 7.0, 1.0]), "U4": np.array([14.0, 1.0, 6.0])}
+AL = {"L1": np.array([-14.0, -2.0, -5.0]), "L2": np.array([-3.0, 6.0, -8.0]),
+      "L3": np.array([7.0, 5.0, -7.0]), "L4": np.array([13.0, -1.0, -6.0])}
+ADENTAL = {"upper": AU, "lower": AL}
+
+
+class TestArchAssignmentNoColor:
+    """#2: assign arch to colourless (black-ring) markers by geometry alone."""
+
+    def test_assigns_correct_arch_without_colour(self):
+        R_cam = rotation([0, 1, 0], 0.3)
+        t_cam = np.array([10.0, -5.0, 400.0])
+        R_jaw = rotation([1, 0, 0], 0.2)            # lower arch opened
+        upper_cam = transform_points(AU, R_cam, t_cam)
+        lower_cam = transform_points(transform_points(AL, R_jaw, np.array([0.0, -1.0, 0.0])),
+                                     R_cam, t_cam)
+        items = list(upper_cam.items()) + list(lower_cam.items())
+        rng = np.random.default_rng(3)
+        rng.shuffle(items)
+        observed = {f"m{i}": pt for i, (_, pt) in enumerate(items)}
+        truth_arch = {f"m{i}": lbl[0] for i, (lbl, _) in enumerate(items)}
+
+        mapping = assign_arches(observed, ADENTAL)
+
+        assert set(mapping) == set(observed)             # every point assigned
+        for oid, label in mapping.items():
+            assert label[0] == truth_arch[oid]           # U->upper, L->lower
+
+    def test_relabel_geometric_enables_tracking(self):
+        # bite pose (camera frame == dental, jaw closed), colourless ids
+        cam = {**AU, **AL}
+        frame = {"frame": 0, "t_ms": 0.0,
+                 "points": {f"m{i}": v.tolist() for i, (_, v) in enumerate(cam.items())}}
+
+        relabeled = relabel_frames_geometric(ADENTAL, [frame])
+        result = track_jaw(ADENTAL, relabeled)
+
+        assert set(relabeled[0]["points"]) == set(AU) | set(AL)
+        np.testing.assert_allclose(result[0].T_jaw, np.eye(4), atol=1e-9)
+
+    def test_raises_when_one_arch_missing(self):
+        observed = {f"m{i}": v for i, v in enumerate(AU.values())}  # upper only
+        with pytest.raises(ValueError):
+            assign_arches(observed, ADENTAL)
 
 
 class TestAutoLabeling:
@@ -501,3 +551,562 @@ class TestExtractRelief:
         assert report["max_match_dist_mm"] == pytest.approx(0.1, abs=0.02)
         assert report["color_only"] == 0
         assert report["relief_only"] == 1  # the marker only method 2 recovered
+
+
+# --- method 2 variants A1 band-pass / A2 curvature (reject cusp over-trigger) -
+
+from extract_markers_relief import (  # noqa: E402
+    detect_markers_bandpass,
+    detect_markers_curvature,
+    detect_markers_geometry,
+    vertex_curvature,
+)
+
+
+def synthetic_bump_and_dome_mesh(disc_center=(-5.0, 0.0), dome_center=(6.0, 0.0),
+                                 bump_height=0.4, disc_radius=1.5,
+                                 dome_height=0.45, dome_radius=4.0, spacing=0.4):
+    """Plane with a flat-top disc (sharp-rimmed marker) AND a broad gentle dome
+    (a tooth-scale convexity / cusp). The dome is what single-scale relief
+    over-triggers on; band-pass and curvature should keep only the disc."""
+    xs = np.arange(-12, 12 + spacing, spacing)
+    ys = np.arange(-6, 6 + spacing, spacing)
+    gx, gy = np.meshgrid(xs, ys)
+    pts = np.column_stack([gx.ravel(), gy.ravel(), np.zeros(gx.size)])
+    r_dome = np.hypot(pts[:, 0] - dome_center[0], pts[:, 1] - dome_center[1])
+    pts[:, 2] += dome_height * np.clip(1 - (r_dome / dome_radius) ** 2, 0, None)
+    on_disc = np.hypot(pts[:, 0] - disc_center[0], pts[:, 1] - disc_center[1]) <= disc_radius
+    pts[on_disc, 2] = bump_height
+    mesh = trimesh.Trimesh(vertices=pts, faces=np.array([[0, 1, 2]]), process=False)
+    normals = np.tile([0.0, 0.0, 1.0], (len(pts), 1))
+    return mesh, normals
+
+
+class TestGeometryMethods:
+    def test_bandpass_finds_the_marker_disc(self):
+        mesh, normals = synthetic_bump_and_dome_mesh()
+        markers = detect_markers_bandpass(mesh, "L", ReliefConfig(mode="bandpass",
+                                          expected_markers=0), normals=normals)
+
+        # the sharp marker-scale disc at (-5,0) is recovered
+        assert any(np.hypot(m.center[0] + 5.0, m.center[1]) < 1.5 for m in markers)
+
+    def test_curvature_rejects_broad_dome(self):
+        mesh, normals = synthetic_bump_and_dome_mesh()
+        markers = detect_markers_curvature(mesh, "L", ReliefConfig(mode="curvature",
+                                           expected_markers=0), normals=normals)
+
+        assert any(np.hypot(m.center[0] + 5.0, m.center[1]) < 1.0 for m in markers)  # disc
+        assert all(m.center[0] < 2.0 for m in markers)  # gentle dome at x=+6 rejected
+
+    def test_single_scale_relief_does_over_trigger_on_dome(self):
+        # the contrast that motivates A1/A2: A0 also flags the dome region
+        mesh, normals = synthetic_bump_and_dome_mesh()
+        markers = detect_markers_relief(mesh, "L", ReliefConfig(expected_markers=0),
+                                        normals=normals)
+        assert any(m.center[0] > 2.0 for m in markers)  # a false marker on the dome
+
+    def test_curvature_finds_disc_rims_left_to_right(self):
+        mesh, normals = synthetic_bump_mesh([(-5.0, 0.0), (5.0, 0.0)])
+        markers = detect_markers_curvature(mesh, "L", ReliefConfig(mode="curvature",
+                                           expected_markers=0), normals=normals)
+
+        assert [m.label for m in markers] == ["L1", "L2"]
+        assert markers[0].center[0] == pytest.approx(-5.0, abs=0.5)
+        assert markers[1].center[0] == pytest.approx(5.0, abs=0.5)
+
+    def test_curvature_peaks_on_sharp_rim_not_on_smooth_dome(self):
+        mesh, normals = synthetic_bump_and_dome_mesh()
+        curv = vertex_curvature(mesh, ReliefConfig().curvature_radius_mm, normals=normals)
+        near_disc = np.hypot(mesh.vertices[:, 0] + 5.0, mesh.vertices[:, 1]) <= 2.0
+        near_dome = np.hypot(mesh.vertices[:, 0] - 6.0, mesh.vertices[:, 1]) <= 2.0
+
+        assert curv[near_disc].max() > 3 * curv[near_dome].max()
+
+    def test_geometry_dispatch_matches_named_detector(self):
+        mesh, normals = synthetic_bump_mesh([(-5.0, 0.0)])
+        cfg = ReliefConfig(mode="curvature", expected_markers=0)
+        via_dispatch = detect_markers_geometry(mesh, "L", cfg, normals=normals)
+        direct = detect_markers_curvature(mesh, "L", cfg, normals=normals)
+
+        assert [m.label for m in via_dispatch] == [m.label for m in direct]
+
+    def test_geometry_dispatch_rejects_unknown_mode(self):
+        mesh, normals = synthetic_bump_mesh([(-5.0, 0.0)])
+        with pytest.raises(ValueError):
+            detect_markers_geometry(mesh, "L", ReliefConfig(mode="nope"), normals=normals)
+
+
+# --- extract_markers_render2d (method B1: panorama unwrap + 2D ring detect) ----
+
+from extract_markers_render2d import (  # noqa: E402
+    Marker2D,
+    Render2DConfig,
+    _merge_close,
+    detect_markers_render2d,
+    project_panorama,
+)
+
+ARCH_R = 25.0  # synthetic arch radius (mm)
+
+
+def synthetic_arch_wall(ring_thetas, R=ARCH_R, h_half=4.0, r_in=1.0, r_out=1.5,
+                        dtheta=0.01, dh=0.15, theta_span=1.4):
+    """A curved buccal wall (cylinder segment) of grey vertices carrying dark
+    ring markers (annulus + bright hole) at given arch angles. Laid out so world
+    x = R*sin(theta) is monotonic along the arch (left→right labelling works)."""
+    verts, colors = [], []
+    thetas = np.arange(-theta_span, theta_span + dtheta, dtheta)
+    hs = np.arange(-h_half, h_half + dh, dh)
+    for th in thetas:
+        for h in hs:
+            col = [200, 200, 200, 255]
+            for thc in ring_thetas:
+                d = math.hypot(R * (th - thc), h)
+                if r_in <= d <= r_out:
+                    col = [30, 30, 30, 255]       # dark ring band
+                    break
+                if d < r_in:
+                    col = [235, 235, 235, 255]     # bright hole
+                    break
+            verts.append([R * math.sin(th), -R * math.cos(th), h])
+            colors.append(col)
+    return trimesh.Trimesh(vertices=np.array(verts, float),
+                           faces=np.array([[0, 1, 2]]),
+                           vertex_colors=np.array(colors, np.uint8), process=False)
+
+
+def _ring_center_3d(theta, R=ARCH_R):
+    return np.array([R * math.sin(theta), -R * math.cos(theta), 0.0])
+
+
+class TestRender2D:
+    def test_recovers_ring_centers_on_curved_arch(self):
+        thetas = [-0.6, 0.0, 0.6]
+        mesh = synthetic_arch_wall(thetas)
+        markers = detect_markers_render2d(mesh, "U", Render2DConfig(expected_markers=0))
+
+        assert [m.label for m in markers] == ["U1", "U2", "U3"]
+        expected = sorted((_ring_center_3d(t) for t in thetas), key=lambda p: p[0])
+        for m, e in zip(markers, expected):
+            assert np.linalg.norm(m.center - e) < 2.0  # back-projected onto surface
+            assert m.circularity > 0.35  # roundness gate (PCA eigenvalue ratio)
+
+    def test_panorama_unrolls_to_constant_radius(self):
+        mesh = synthetic_arch_wall([0.0])
+        V = mesh.vertices.view(np.ndarray)
+        image, posmap, valid = project_panorama(V, np.full((len(V), 3), 200.0),
+                                                Render2DConfig())
+        # most pixels are filled and the stored positions sit on the R=25 wall
+        assert valid.mean() > 0.5
+        pts = posmap[valid]
+        radii = np.hypot(pts[:, 0], pts[:, 1])  # dist from arch centre (origin)
+        assert np.nanmedian(radii) == pytest.approx(ARCH_R, abs=2.0)
+
+    def test_blank_wall_yields_no_markers(self):
+        mesh = synthetic_arch_wall([])  # uniform grey, no rings
+        markers = detect_markers_render2d(mesh, "L", Render2DConfig(expected_markers=0))
+        assert markers == []
+
+    def test_merge_close_fuses_split_ring_arcs(self):
+        def mk(x, npx):
+            return Marker2D("", np.array([x, 5.0, 3.0]), npx, np.array([2.0, 2.0, 2.0]), 0.6)
+        # two arcs of one ring 1.8 mm apart + a real second marker 5 mm away
+        out = _merge_close([mk(-4.3, 53), mk(-2.5, 19), mk(1.2, 40)], dist_mm=2.5)
+
+        centers = sorted(round(float(m.center[0]), 1) for m in out)
+        assert len(out) == 2
+        assert centers[1] == pytest.approx(1.2, abs=0.1)        # untouched
+        assert -4.3 < centers[0] < -2.5                          # weighted merge of the arcs
+
+
+# --- extract_markers_fusion (route C1: ensemble of colour + render2d) ----------
+
+from extract_markers_fusion import (  # noqa: E402
+    FusionConfig,
+    _fuse,
+    detect_markers_fusion,
+)
+
+
+class TestFusion:
+    def test_fuse_marks_agreement_and_singletons(self):
+        tagged = [("color", np.array([-3.0, 5.0, 3.0])),
+                  ("render2d", np.array([-3.4, 5.0, 3.2])),  # agrees with the colour one
+                  ("color", np.array([20.0, 5.0, 3.0]))]     # lone colour proposal
+        fused = sorted(_fuse(tagged, merge_dist_mm=2.5, n_detectors=2),
+                       key=lambda f: f.center[0])
+
+        assert len(fused) == 2
+        assert fused[0].n_cues == 2 and fused[0].confidence == 1.0
+        assert fused[0].methods == ("color", "render2d")
+        assert fused[1].n_cues == 1 and fused[1].confidence == 0.5
+
+    def test_fusion_unions_detectors_on_arch_wall(self):
+        # render2d fires on the curved wall (colour's annulus check is flat-tuned);
+        # min_cues=1 must still surface those markers tagged with their cue
+        mesh = synthetic_arch_wall([-0.6, 0.0, 0.6])
+        markers = detect_markers_fusion(mesh, "U", FusionConfig(expected_markers=0,
+                                                                min_cues=1))
+
+        assert len(markers) >= 3
+        assert all(m.n_cues >= 1 and m.methods for m in markers)
+
+    def test_fusion_min_cues_two_requires_agreement(self):
+        # only one detector fires here -> requiring two-cue agreement keeps nothing
+        mesh = synthetic_arch_wall([-0.6, 0.0, 0.6])
+        agreed = detect_markers_fusion(mesh, "U", FusionConfig(expected_markers=0,
+                                                               min_cues=2))
+        assert agreed == []
+
+
+# --- marker_detector_aruco (Pattern 2: coded markers on a carrier) -------------
+
+from marker_detector_aruco import (  # noqa: E402
+    ArucoConfig,
+    detect_aruco,
+    detections_to_markers,
+)
+
+
+def aruco_scene(placements, dict_id=cv2.aruco.DICT_4X4_50, marker_px=64):
+    """White frame with real ArUco markers pasted at given {id: (cx, cy)}."""
+    d = cv2.aruco.getPredefinedDictionary(dict_id)
+    img = np.full((480, 640, 3), 255, dtype=np.uint8)
+    truth = {}
+    for mid, (cx, cy) in placements.items():
+        m = cv2.aruco.generateImageMarker(d, mid, marker_px)
+        x0, y0 = int(cx - marker_px // 2), int(cy - marker_px // 2)
+        img[y0:y0 + marker_px, x0:x0 + marker_px] = cv2.cvtColor(m, cv2.COLOR_GRAY2BGR)
+        truth[mid] = (cx, cy)
+    return img, truth
+
+
+class TestArucoDetector:
+    def test_detects_ids_arch_and_centres(self):
+        cfg = ArucoConfig(upper_ids=(0, 1), lower_ids=(10,))
+        placements = {0: (120, 120), 1: (320, 140), 10: (210, 340)}
+        img, truth = aruco_scene(placements)
+
+        by_id = {d.id: d for d in detect_aruco(img, cfg)}
+
+        assert set(by_id) == set(placements)
+        for mid, (cx, cy) in truth.items():
+            assert abs(by_id[mid].u - cx) < 2.0 and abs(by_id[mid].v - cy) < 2.0
+        assert by_id[0].arch == "upper" and by_id[10].arch == "lower"
+
+    def test_ignores_ids_not_on_the_carrier(self):
+        cfg = ArucoConfig(upper_ids=(0,), lower_ids=(10,))
+        img, _ = aruco_scene({0: (120, 120), 5: (320, 320)})  # id 5 not configured
+
+        assert [d.id for d in detect_aruco(img, cfg)] == [0]
+
+    def test_detections_to_markers_uses_id_as_label(self):
+        cfg = ArucoConfig(upper_ids=(0,), lower_ids=(10,))
+        img, _ = aruco_scene({0: (120, 120), 10: (320, 320)})
+
+        markers = detections_to_markers(detect_aruco(img, cfg))
+        ids = sorted(m["id"] for m in markers)
+        assert ids == ["0", "10"]
+        assert all(set(m) == {"id", "arch", "u", "v"} for m in markers)
+
+    def test_coded_ids_track_without_relabel(self):
+        # carrier_markers.json keyed by ArUco id -> jaw_tracker consumes directly
+        carrier = {"upper": {"0": AU["U1"], "1": AU["U2"], "2": AU["U3"]},
+                   "lower": {"10": AL["L1"], "11": AL["L2"], "12": AL["L3"]}}
+        pts = {**carrier["upper"], **carrier["lower"]}  # bite pose, camera == dental
+        result = track_jaw(carrier, [{"frame": 0, "t_ms": 0.0, "points": pts}])
+
+        np.testing.assert_allclose(result[0].T_jaw, np.eye(4), atol=1e-9)
+
+
+# --- carrier_pose (Pattern 2 P2-1: RGB-only carrier 6DOF via PnP) --------------
+
+from carrier_pose import solve_pose_pnp, track_jaw_pnp  # noqa: E402
+
+
+def _project(p_cam, k):
+    return [k.fx * p_cam[0] / p_cam[2] + k.cx, k.fy * p_cam[1] / p_cam[2] + k.cy]
+
+
+# Pattern-2 carrier: markers must SPAN DEPTH (non-coplanar) or RGB-only PnP is
+# two-fold ambiguous. ~+/-9 mm z spread mimics markers on posts at varied depth.
+CU = {"U1": np.array([-15.0, 0.0, 9.0]), "U2": np.array([-5.0, 8.0, -7.0]),
+      "U3": np.array([6.0, 7.0, 8.0]), "U4": np.array([14.0, 1.0, -8.0])}
+CL = {"L1": np.array([-14.0, -2.0, -9.0]), "L2": np.array([-3.0, 6.0, 7.0]),
+      "L3": np.array([7.0, 5.0, -8.0]), "L4": np.array([13.0, -1.0, 6.0])}
+CARRIER = {"upper": CU, "lower": CL}
+
+
+class TestCarrierPosePnP:
+    def test_recovers_jaw_pose_from_rgb_only(self):
+        R_cam = rotation([0, 1, 0], 0.2)
+        t_cam = np.array([15.0, -8.0, 420.0])
+        R_jaw = rotation([1, 0, 0], 0.15)
+        t_jaw = np.array([0.0, -1.0, 0.0])
+        pts = {k: _project(R_cam @ p + t_cam, K) for k, p in CU.items()}
+        pts.update({k: _project(R_cam @ (R_jaw @ p + t_jaw) + t_cam, K)
+                    for k, p in CL.items()})
+
+        result = track_jaw_pnp(CARRIER, [{"frame": 0, "t_ms": 0.0, "points": pts}], K)
+
+        assert len(result) == 1
+        T_true = to_homogeneous(R_jaw, t_jaw)
+        dR = result[0].T_jaw[:3, :3] @ T_true[:3, :3].T
+        ang = math.degrees(math.acos(np.clip((np.trace(dR) - 1) / 2, -1, 1)))
+        assert ang < 1.0
+        assert np.linalg.norm(result[0].T_jaw[:3, 3] - t_jaw) < 0.5
+        assert result[0].upper.rmse_mm < 0.5  # reprojection (px)
+
+    def test_identity_at_bite_pose(self):
+        t_cam = np.array([0.0, 0.0, 400.0])
+        pts = {k: _project(p + t_cam, K) for k, p in {**CU, **CL}.items()}
+
+        result = track_jaw_pnp(CARRIER, [{"frame": 0, "t_ms": 0.0, "points": pts}], K)
+
+        np.testing.assert_allclose(result[0].T_jaw, np.eye(4), atol=1e-2)
+
+    def test_skips_frame_with_too_few_markers(self):
+        pts = {"U1": [100, 100], "U2": [110, 110], "U3": [120, 120], "L1": [200, 200]}
+        assert track_jaw_pnp(CARRIER, [{"frame": 0, "t_ms": 0.0, "points": pts}], K) == []
+
+    def test_solve_pose_pnp_rejects_too_few_points(self):
+        with pytest.raises(ValueError):
+            solve_pose_pnp(np.zeros((2, 3)), np.zeros((2, 2)), K)
+
+
+# --- carrier_registration (Pattern 2 P2-2: carrier -> dental frame) ------------
+
+from carrier_registration import (  # noqa: E402
+    jaw_motion_to_dental,
+    register_carrier_to_dental,
+    register_carriers,
+)
+
+
+def _apply(R, t, pts):
+    return {k: R @ v + t for k, v in pts.items()}
+
+
+class TestCarrierRegistration:
+    def test_registration_recovers_rigid_transform(self):
+        R = rotation([1, 2, 0], 0.5)
+        t = np.array([3.0, -4.0, 7.0])
+        dental = _apply(R, t, CU)
+
+        T, rmse, n = register_carrier_to_dental(CU, dental)
+
+        assert n == 4 and rmse < 1e-9
+        np.testing.assert_allclose(T, to_homogeneous(R, t), atol=1e-9)
+
+    def test_identity_registration_is_passthrough(self):
+        # carrier already defined in the dental frame -> mapping is a no-op
+        jf = track_jaw_pnp(CARRIER, [{"frame": 0, "t_ms": 0.0, "points":
+            {k: _project(p + np.array([0.0, 0.0, 400.0]), K)
+             for k, p in {**CU, **CL}.items()}}], K)
+        mapped = jaw_motion_to_dental(jf, np.eye(4), np.eye(4))
+        np.testing.assert_allclose(mapped[0].T_jaw, jf[0].T_jaw, atol=1e-9)
+
+    def test_maps_jaw_motion_into_dental_frame(self):
+        # known carrier->dental registrations and a known dental-frame jaw motion;
+        # track in carrier frame from RGB, then recover the dental jaw transform
+        T_uc2d = (rotation([0, 1, 0], 0.4), np.array([2.0, 1.0, -3.0]))
+        T_lc2d = (rotation([1, 0, 1], 0.3), np.array([-1.0, 2.0, 4.0]))
+        UD = _apply(*T_uc2d, CU)          # upper carrier markers in maxilla frame
+        LD = _apply(*T_lc2d, CL)          # lower carrier markers in mandible frame
+        R_jaw_d = rotation([1, 0, 0], 0.18)
+        t_jaw_d = np.array([0.0, -1.5, 0.0])
+        R_cam, t_cam = rotation([0, 1, 0], 0.2), np.array([12.0, -6.0, 430.0])
+
+        pts = {k: _project(R_cam @ p + t_cam, K) for k, p in UD.items()}          # upper
+        lower_max = _apply(R_jaw_d, t_jaw_d, LD)                                   # mandible moved
+        pts.update({k: _project(R_cam @ p + t_cam, K) for k, p in lower_max.items()})
+
+        tracked = track_jaw_pnp(CARRIER, [{"frame": 0, "t_ms": 0.0, "points": pts}], K)
+        reg = register_carriers(CARRIER, {"upper": UD, "lower": LD})
+        dental = jaw_motion_to_dental(tracked, reg["upper"], reg["lower"])
+
+        T_true = to_homogeneous(R_jaw_d, t_jaw_d)
+        dR = dental[0].T_jaw[:3, :3] @ T_true[:3, :3].T
+        ang = math.degrees(math.acos(np.clip((np.trace(dR) - 1) / 2, -1, 1)))
+        assert ang < 1.0
+        assert np.linalg.norm(dental[0].T_jaw[:3, 3] - t_jaw_d) < 0.5
+
+
+# ----------------------------------------------- markerless_icp (Pattern 3, P3-1)
+
+from markerless_icp import ICPConfig, icp_register, track_jaw_icp  # noqa: E402
+
+
+def _arch_template(rng, n=200, center=(0.0, 0.0, 0.0), size=(30.0, 18.0, 8.0)):
+    """A reproducible, asymmetric point set standing in for an arch mesh.
+    Randomness gives unique nearest-neighbour matches so ICP has no symmetry trap."""
+    pts = (rng.random((n, 3)) - 0.5) * np.array(size) + np.array(center)
+    return pts
+
+
+def _angle_deg(Ra, Rb):
+    dR = Ra @ Rb.T
+    return math.degrees(math.acos(np.clip((np.trace(dR) - 1) / 2, -1, 1)))
+
+
+class TestMarkerlessICP:
+    def test_recovers_known_transform_from_identity_seed(self):
+        rng = np.random.default_rng(0)
+        src = _arch_template(rng)
+        R = rotation([0.2, 1.0, 0.3], math.radians(8))
+        t = np.array([2.0, -1.5, 3.0])
+        tgt = src @ R.T + t
+        res = icp_register(src, tgt)
+        assert res.converged
+        assert _angle_deg(res.T[:3, :3], R) < 0.5
+        assert np.linalg.norm(res.T[:3, 3] - t) < 0.2
+        assert res.rmse_mm < 1e-3
+
+    def test_partial_overlap_trims_distractor_cloud(self):
+        rng = np.random.default_rng(1)
+        src = _arch_template(rng)
+        R = rotation([0, 0, 1], math.radians(6))
+        t = np.array([1.0, 2.0, -1.0])
+        visible = (src @ R.T + t)[:120]          # only part of the arch is seen
+        distractor = _arch_template(rng, n=300, center=(0.0, 60.0, 0.0))  # other tissue, far away
+        tgt = np.vstack([visible, distractor])
+        assert len(distractor) > len(visible)    # the scene is mostly NOT this arch
+        res = icp_register(src, tgt, config=ICPConfig(max_corr_dist_mm=3.0))
+        # recovering the pose despite distractors outnumbering the visible arch
+        # is the evidence that far correspondences were trimmed out of the fit
+        assert _angle_deg(res.T[:3, :3], R) < 1.0
+        assert np.linalg.norm(res.T[:3, 3] - t) < 0.5
+
+    def test_recovers_jaw_motion_markerless(self):
+        rng = np.random.default_rng(2)
+        upper = _arch_template(rng, center=(0.0, 6.0, 5.0))
+        lower = _arch_template(rng, center=(0.0, -6.0, -5.0))
+        # camera pose of the (fixed) maxilla, and the mandible's motion relative to it
+        T_cam_up = to_homogeneous(rotation([0, 1, 0], math.radians(5)),
+                                  np.array([1.0, -1.0, 2.0]))
+        T_jaw = to_homogeneous(rotation([1, 0, 0], math.radians(7)),
+                               np.array([0.0, -2.0, 0.5]))
+        T_cam_lo = T_cam_up @ T_jaw
+        cloud = np.vstack([upper @ T_cam_up[:3, :3].T + T_cam_up[:3, 3],
+                           lower @ T_cam_lo[:3, :3].T + T_cam_lo[:3, 3]])
+        frame = {"frame": 0, "t_ms": 0.0, "cloud": cloud,
+                 "seed_upper": T_cam_up, "seed_lower": T_cam_lo}
+        tracked = track_jaw_icp(upper, lower, [frame], rmse_gate_mm=0.5)
+        assert len(tracked) == 1
+        assert _angle_deg(tracked[0].T_jaw[:3, :3], T_jaw[:3, :3]) < 1.0
+        assert np.linalg.norm(tracked[0].T_jaw[:3, 3] - T_jaw[:3, 3]) < 0.5
+
+    def test_skips_frame_without_enough_overlap(self):
+        rng = np.random.default_rng(3)
+        upper = _arch_template(rng, center=(0.0, 6.0, 5.0))
+        lower = _arch_template(rng, center=(0.0, -6.0, -5.0))
+        cloud = _arch_template(rng, n=50, center=(0.0, 500.0, 0.0))  # nowhere near either arch
+        tracked = track_jaw_icp(upper, lower, [{"frame": 0, "cloud": cloud}],
+                                config=ICPConfig(max_corr_dist_mm=2.0))
+        assert tracked == []
+
+
+# ------------------------------------------- depth_cloud (Pattern 3, P3-2)
+
+from depth_cloud import depth_to_cloud, voxel_downsample  # noqa: E402
+
+
+def _render_depth(points_cam, k, shape=(480, 640)):
+    """Rasterise (N,3) camera-frame mm points into a depth map (meters, NaN bg).
+    Nearest point wins each pixel; used to round-trip P3-2 <-> P3-1."""
+    depth = np.full(shape, np.nan)
+    for x, y, z in points_cam:
+        if z <= 0:
+            continue
+        u = int(round(x * k.fx / z + k.cx))
+        v = int(round(y * k.fy / z + k.cy))
+        if 0 <= u < shape[1] and 0 <= v < shape[0]:
+            if np.isnan(depth[v, u]) or z / 1000.0 < depth[v, u]:
+                depth[v, u] = z / 1000.0
+    return depth
+
+
+class TestDepthCloud:
+    def test_backprojects_constant_plane(self):
+        depth = np.full((K.height, K.width), 0.30)  # 300 mm fronto-parallel plane
+        cloud = depth_to_cloud(depth, K)
+        assert cloud.shape == (K.height * K.width, 3)
+        assert np.allclose(cloud[:, 2], 300.0)      # all Z = 300 mm
+        # the pixel at the principal point (cx, cy) projects to X = Y = 0
+        centre = cloud[np.argmin(np.hypot(cloud[:, 0], cloud[:, 1]))]
+        assert abs(centre[0]) < 1.0 and abs(centre[1]) < 1.0
+
+    def test_masks_invalid_and_out_of_range(self):
+        depth = np.full((10, 10), 0.30)
+        depth[0, 0] = np.nan                        # invalid
+        depth[0, 1] = 0.0                           # invalid
+        depth[1, 1] = 1.50                          # 1500 mm, outside band
+        cloud = depth_to_cloud(depth, K, z_range_mm=(100.0, 500.0))
+        assert len(cloud) == 100 - 3
+        assert cloud[:, 2].max() <= 500.0
+
+    def test_voxel_downsample_reduces_and_stays_local(self):
+        rng = np.random.default_rng(7)
+        pts = rng.random((5000, 3)) * np.array([20.0, 20.0, 20.0])
+        out = voxel_downsample(pts, voxel_mm=2.0)
+        assert len(out) < len(pts)
+        # every output centroid sits inside the cloud's bounds (no invented points)
+        assert (out.min(axis=0) >= pts.min(axis=0) - 1e-9).all()
+        assert (out.max(axis=0) <= pts.max(axis=0) + 1e-9).all()
+        # ~ (20/2)^3 = 1000 voxels at most
+        assert len(out) <= 11 ** 3
+
+    def test_cloud_feeds_icp_end_to_end(self):
+        rng = np.random.default_rng(8)
+        # an arch template in the dental frame, placed in front of the camera
+        template = _arch_template(rng, n=400, center=(0.0, 0.0, 0.0),
+                                  size=(40.0, 25.0, 10.0))
+        R = rotation([0.1, 1.0, 0.2], math.radians(5))
+        t = np.array([3.0, -2.0, 320.0])           # ~32 cm from the camera
+        cam_pts = template @ R.T + t
+        depth = _render_depth(cam_pts, K)
+        cloud = voxel_downsample(depth_to_cloud(depth, K, z_range_mm=(200.0, 450.0)), 1.0)
+        res = icp_register(template, cloud,
+                           init_T=to_homogeneous(R, t),   # seed = true pose (refinement test)
+                           config=ICPConfig(max_corr_dist_mm=3.0))
+        assert _angle_deg(res.T[:3, :3], R) < 1.5
+        assert np.linalg.norm(res.T[:3, 3] - t) < 1.0
+
+
+from depth_cloud import clouds_from_depth_dir  # noqa: E402
+
+
+class TestDepthDirLoader:
+    def test_enumerates_frames_in_numeric_order(self, tmp_path):
+        depth = np.full((K.height, K.width), 0.30)
+        for fr in (0, 2, 1):                         # written out of order on purpose
+            np.save(tmp_path / f"depth_{fr:06d}.npy", depth)
+        frames = clouds_from_depth_dir(str(tmp_path), "depth_{frame:06d}.npy", K, fps=30.0)
+        assert [f["frame"] for f in frames] == [0, 1, 2]    # sorted by frame number
+        assert all(len(f["cloud"]) > 0 for f in frames)
+        assert frames[1]["t_ms"] == pytest.approx(1 / 30 * 1000)
+
+    def test_loaded_clouds_track_jaw_motion(self, tmp_path):
+        rng = np.random.default_rng(9)
+        upper = _arch_template(rng, n=400, center=(0.0, 6.0, 0.0), size=(40, 18, 10))
+        lower = _arch_template(rng, n=400, center=(0.0, -6.0, 0.0), size=(40, 18, 10))
+        T_cam_up = to_homogeneous(rotation([0, 1, 0], math.radians(4)),
+                                  np.array([2.0, -1.0, 320.0]))
+        T_jaw = to_homogeneous(rotation([1, 0, 0], math.radians(6)),
+                               np.array([0.0, -1.5, 0.4]))
+        T_cam_lo = T_cam_up @ T_jaw
+        for fr in (0, 1):
+            scene = np.vstack([upper @ T_cam_up[:3, :3].T + T_cam_up[:3, 3],
+                               lower @ T_cam_lo[:3, :3].T + T_cam_lo[:3, 3]])
+            np.save(tmp_path / f"depth_{fr:06d}.npy", _render_depth(scene, K))
+        frames = clouds_from_depth_dir(str(tmp_path), "depth_{frame:06d}.npy", K,
+                                       z_range_mm=(200.0, 450.0), voxel_mm=1.0)
+        # markerless capture needs an initial pose seed (production: known start pose)
+        frames[0]["seed_upper"], frames[0]["seed_lower"] = T_cam_up, T_cam_lo
+        tracked = track_jaw_icp(upper, lower, frames,
+                                config=ICPConfig(max_corr_dist_mm=3.0), rmse_gate_mm=1.0)
+        assert len(tracked) == 2
+        for jf in tracked:
+            assert _angle_deg(jf.T_jaw[:3, :3], T_jaw[:3, :3]) < 1.5
+            assert np.linalg.norm(jf.T_jaw[:3, 3] - T_jaw[:3, 3]) < 1.0
