@@ -31,8 +31,12 @@
 ## 1. อุปกรณ์ที่ต้องมี (เตรียมก่อนวันเก็บ)
 
 - **iPhone มี TrueDepth** (Face ID, รุ่น X ขึ้นไป) + แอปบันทึก **RGB + depth + intrinsics + timestamp พร้อมกัน**
-  - depth = AVDepthData / ARKit `sceneDepth`/`capturedDepthData`; ต้องเซฟ **per-frame intrinsics** (`ARFrame.camera.intrinsics`) และ **เวลา** ทุกเฟรม
-  - ถ้าแอปยังไม่มี → ต้องเขียน/หาแอปที่ export ได้ (ดู §8 format) **ก่อน** ลงคลินิก
+  - ✅ **แอปเขียนแล้ว (2026-07-02): `JawTrackCapture/`** — export ตรง format pipeline เป๊ะ
+    (depth .npy float32 เมตร / intrinsics ที่ความละเอียด depth / RGB 4:3 คู่ FOV depth / t_ms ใน session.json)
+    วิธีติดตั้ง+ใช้: `JawTrackCapture/SETUP.md` (ต้องมี Xcode + iPhone จริง)
+  - **ตรวจ session ที่ถ่ายด้วย `JawTrack/validate_capture.py <session_dir>`** ก่อนลงคลินิกทุกครั้ง
+    (จับ: หน่วยผิด mm/เมตร, RGB 16:9 คู่ depth 4:3, intrinsics ผิดความละเอียด, เฟรมไม่ครบคู่)
+  - ⚠️ ยังไม่ได้ build ลงเครื่องจริง — เหลือ: ติดตั้ง Xcode → build → ถ่ายทดสอบ 1 คลิป → รัน validator
 - **IntraOral scanner** (SHINING 3D หรือเทียบเท่า) ที่ export **PLY มี texture (mm)**
 - **Fiducial markers** ติดฟัน — **รุ่นใหม่ = โดมพิมพ์ 3 มิติ (relief + สี) ตาม `docs/printed_marker_spec.md`**
   พิมพ์ทั้ง 2 แบบไปเทียบ: (A) สตั๊ดติดฟันรายจุด, (B) clip/splint พิมพ์รวม. โดมแก้ปม texture ของ marker flush เดิม

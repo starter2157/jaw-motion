@@ -1180,3 +1180,54 @@ class TestSphereFitMarkers:
         cfg = SphereConfig(expected_radii_mm=(2.0, 3.0))
         mesh, normals = synthetic_dome_mesh([])
         assert detect_markers_sphere(mesh, "U", cfg, normals=normals) == []
+
+
+# ------------------------------------- validate_capture (iPhone session format)
+
+import json  # noqa: E402
+
+from validate_capture import validate_session  # noqa: E402
+
+
+def _write_session(root, n=3, depth_shape=(48, 64), rgb_shape=(96, 128),
+                   depth_value=0.3, intr=None, t_ms=None):
+    """Materialise a minimal capture session directory (defaults are valid)."""
+    (root / "rgb").mkdir(parents=True)
+    (root / "depth").mkdir(parents=True)
+    img = np.full((rgb_shape[0], rgb_shape[1], 3), 128, np.uint8)
+    for i in range(n):
+        cv2.imwrite(str(root / "rgb" / f"rgb_{i:06d}.jpg"), img)
+        d = np.full(depth_shape, depth_value, np.float32)
+        d[0, 0] = np.nan                          # one honest hole
+        np.save(root / "depth" / f"depth_{i:06d}.npy", d)
+    if intr is None:
+        intr = {"fx": 60.0, "fy": 60.0, "cx": depth_shape[1] / 2, "cy": depth_shape[0] / 2,
+                "width": depth_shape[1], "height": depth_shape[0]}
+    (root / "intrinsics.json").write_text(json.dumps(intr))
+    if t_ms is None:
+        t_ms = [i * 33.3 for i in range(n)]
+    (root / "session.json").write_text(json.dumps({"t_ms": t_ms}))
+    return root
+
+
+class TestValidateCapture:
+    def test_valid_session_passes(self, tmp_path):
+        _write_session(tmp_path / "s1")
+        assert validate_session(str(tmp_path / "s1")) == []
+
+    def test_catches_format_violations(self, tmp_path):
+        # millimetre depth values + 16:9 rgb next to 4:3 depth + intrinsics at
+        # the wrong resolution: each must be flagged
+        root = _write_session(tmp_path / "s2", depth_value=300.0, rgb_shape=(72, 128),
+                              intr={"fx": 1500.0, "fy": 1500.0, "cx": 960.0, "cy": 720.0,
+                                    "width": 1920, "height": 1440})
+        problems = "\n".join(validate_session(str(root)))
+        assert "METERS" in problems                 # mm mistaken for m
+        assert "aspect" in problems                 # 16:9 vs 4:3
+        assert "DEPTH RESOLUTION" in problems       # intrinsics not at depth res
+
+    def test_catches_unpaired_frames(self, tmp_path):
+        root = _write_session(tmp_path / "s3")
+        (root / "depth" / "depth_000002.npy").unlink()   # drop one depth of a pair
+        problems = "\n".join(validate_session(str(root)))
+        assert "frame numbers differ" in problems

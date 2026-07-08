@@ -50,8 +50,10 @@ class SphereConfig:
     cluster_link_mm: float = 1.5        # single-linkage merge distance
     min_cluster_verts: int = 8          # a dome carries many raised vertices
     # --- sphere gate + size-coded id ---
-    expected_radii_mm: tuple[float, ...] = (2.0, 3.0, 4.0, 5.0)  # radius-of-curvature classes
-    radius_tol_mm: float = 0.4          # fitted R must land within this of a class
+    # default = the finalized printed kit (docs/printed_marker_spec.md, base Ø3mm,
+    # heights 0.80/0.58/0.40/0.25mm); re-measure after printing and override.
+    expected_radii_mm: tuple[float, ...] = (1.806, 2.230, 3.013, 4.625)  # radius-of-curvature classes
+    radius_tol_mm: float = 0.2          # fitted R must land within this of a class (< half the 0.42mm min gap)
     max_fit_residual_mm: float = 0.15   # sphere fit must be tight (a true cap, not a cusp)
 
 
