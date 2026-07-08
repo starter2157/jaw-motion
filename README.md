@@ -1,218 +1,120 @@
-# CG-Soup + JawTrack — Digital Dentistry (CP-2026-A4)
+# JawMotion — Marker & Markerless Jaw Motion Tracking (CP-2026-A4)
 
-**Team 4** | 14-week intern project | 2026-06-01 → 2026-09-06
+**Team 4** | intern project | repo: `jaw-motion`
 
-ระบบสร้างแบบจำลองใบหน้าสามมิติและติดตามการเคลื่อนไหวขากรรไกรสำหรับงานทันตกรรมดิจิทัล
-
----
-
-## ภาพรวมโครงการ (Project Overview)
-
-โครงการนี้ประกอบด้วยสองส่วนหลักที่บูรณาการเข้าหากัน:
-
-**Track A — CG-Soup:** ถ่ายภาพใบหน้าทั้งหน้า (extra-oral) หลายมุมขณะยิ้ม → SfM (COLMAP) → วิเคราะห์ความโค้งหลัก (κ₁, κ₂) → CG-Soup Initialization → DiffSoup → แบบจำลอง 3D ใบหน้า < 5,000 สามเหลี่ยม
-
-**Track B — JawTrack:** ติด Fiducial Dot Markers บนฟัน → Intraoral Scan WITH Markers (SHINING 3D) → iPhone TrueDepth ตรวจจับ Markers จากภายนอก → SVD 6DOF ต่อ Frame → ข้อมูลการเคลื่อนไหวขากรรไกร
-
-**Track C — Integration:** Register ข้อมูลทั้งสอง → ส่งออก CI-TRANSFORM (JSON/XML) → Exocad / Team 1 API
+ระบบ**ติดตามการเคลื่อนไหวขากรรไกร 6DOF** สำหรับงานทันตกรรมดิจิทัล จาก **IntraOral scan + วิดีโอ iPhone TrueDepth**
+→ output = **การแสดงผล JawMotion** (คล้าย MetiSmile / Modjaw) ด้วยอุปกรณ์ที่หาง่ายกว่ามาก
 
 ---
 
-## ⚠️ Marker Protocol (บังคับ — ห้ามข้าม)
+## เป้าหมาย
 
-```
-1. ติด Fiducial Dot Markers บนฟันบนและฟันล่าง
-2. ตรวจสอบว่า Markers ติดแน่น
-3. สแกน Intraoral (SHINING 3D) ขณะ Markers ยังติดอยู่
-4. ยืนยันว่า Scan เห็น Markers ครบ
-5. Export STL/OBJ — ตำแหน่ง 3D ของ Markers อยู่ใน Dental Frame แล้ว
-6. คง Markers ไว้สำหรับ iPhone TrueDepth Session
-```
+Input = ไฟล์สแกน IntraOral (`.ply` + `.png` texture) + วิดีโอ TrueDepth → Output = ภาพเคลื่อนไหวขากรรไกร 3 มิติ
+โดยทำงาน**อัตโนมัติทั้งหมด** (drop ไฟล์ → คำสั่งเดียว → ผลลัพธ์) พัฒนาเป็น **3 รูปแบบ** เพื่อเปรียบเทียบ:
 
-**ห้ามถอด Markers ก่อนยืนยันว่า Intraoral Scan สำเร็จ**
+| # | รูปแบบ | หลักการ | สถานะโค้ด |
+|---|---|---|---|
+| **1** | Marker **ติดฟัน** | จุด fiducial บนฟัน → ตรวจจับ → back-project → SVD 6DOF | 🟢 detector ครบ (สี/relief/panorama/fusion) |
+| **2** | Marker **ไม่ติดฟัน** (carrier) | ArUco/โดม บน carrier ถอดได้ → RGB PnP pose → carrier→dental | 🟢 pose+registration+สเปกครบ |
+| **3** | **Markerless** | ใช้รูปทรงฟันเอง → ICP กับ TrueDepth cloud ต่อเฟรม | 🟢 core+depth→cloud+wire ครบ |
+
+**โค้ดทั้ง 3 รูปแบบเดินถึง "กำแพงข้อมูลจริง" พร้อมกัน** — สิ่งที่ค้างทุกแบบบรรจบที่ **วิดีโอ TrueDepth จริง** (+ รีสแกนล่างสำหรับแบบ 1)
 
 ---
 
-## โครงสร้างโปรเจค (Repository Structure)
+## โครงสร้าง repo
 
 ```
 .
-├── src/                         Track A — CG-Soup (face reconstruction)
-│   ├── curvature_density.py    [S1 ✅] Curvature analysis + QEM + Density Map
-│   ├── colmap_runner.py         [S2]   SfM wrapper
-│   ├── cg_soup_init.py          [S2]   Triangle Soup initialization
-│   ├── diffsoup_pipeline.py     [S2]   DiffSoup optimization
-│   └── ci_transform_export.py   [S6]   CI-TRANSFORM JSON/XML export
-├── JawTrack/                    Track B — JawTrack (marker-based 6DOF)
-│   ├── extract_dental_markers.py [S4 ✅] Auto-extract 3D markers from textured PLY
-│   ├── marker_detector.py       [S4 🟡] Detect markers in RGB frames (HSV; ring TODO)
-│   ├── marker_localizer.py      [S4 ✅ code] Back-project to 3D via TrueDepth
-│   ├── scale_verify.py          [S4 ✅ code] Verify inter-marker distances ±0.1mm
-│   ├── jaw_tracker.py           [S5 ✅ code] SVD 6DOF per frame
-│   ├── registration.py          [S5 ✅ code] Align to dental coordinate frame
-│   ├── visualize_jaw.py         [S5 ✅] Open3D JawMotion player + headless render
-│   ├── run_pipeline.py          [S5 ✅] One-command orchestrator (scan+video→viz)
-│   └── tests/test_track_b.py    [S4–S5 ✅] 31 synthetic-data tests
-├── data/
-│   ├── max-planck.obj           Demo mesh (S1 testing)
-│   └── igea.obj                 Demo mesh (S1 testing)
-├── docs/
-│   ├── ARCHITECTURE.md          System architecture and data flow
-│   └── แจ้งขอบเขตใหม่_อาจารย์-Team1.md  Scope notification (draft)
-├── output/                      Generated outputs (gitignored for patient data)
-├── plan.md                      Sprint plan + current status
-├── CG-Soup_Jaw-Tracking_ข้อเสนอโครงการรวม.md  Full project proposal (TH+EN)
-└── README.md                    This file
+├── JawTrack/                       Python pipeline (marker-agnostic 3D core)
+│   ├── extract_dental_markers.py   สกัด marker 3D จาก textured PLY (สี)
+│   ├── extract_markers_relief/     วิธีเชิงเรขาคณิต (relief/band-pass/curvature)
+│   │   render2d/fusion/sphere.py   panorama 2D / ensemble / sphere-fit (โดมพิมพ์ 3D)
+│   ├── marker_detector[_aruco].py  ตรวจจับ marker ในเฟรม RGB (HSV / ArUco)
+│   ├── marker_localizer.py         back-project 2D → 3D ด้วย TrueDepth
+│   ├── scale_verify.py             ตรวจระยะระหว่าง marker ±0.1 mm
+│   ├── jaw_tracker.py              SVD 6DOF ต่อเฟรม + auto-label
+│   ├── registration.py             align เข้ากรอบพิกัดฟัน
+│   ├── carrier_pose.py             [P2] RGB-only PnP pose ของ carrier
+│   ├── carrier_registration.py     [P2] carrier → dental
+│   ├── markerless_icp.py           [P3] Depth-ICP jaw tracking
+│   ├── depth_cloud.py              [P3] depth map → point cloud + voxel
+│   ├── visualize_jaw.py            Open3D JawMotion player + headless render
+│   ├── run_pipeline.py             orchestrator คำสั่งเดียว (marker / markerless)
+│   ├── validate_capture.py         ตรวจ session จากแอป iPhone ก่อนเข้า pipeline
+│   └── tests/test_track_b.py       80 synthetic-data tests
+├── JawTrackCapture/                แอป iOS บันทึก RGB+TrueDepth ตรง format (Swift)
+├── tools/                          make_conforming_clip.py, make_lower_carrier.py,
+│                                   Blender MCP addon + setup
+├── data/IntraOral_JawTrack/        สแกนจริง (PLY+PNG) + session วิดีโอ
+├── output/markers/                 STL: โดม, clip แนบฟัน, lower carrier
+├── docs/                           สเปก + แผน + วิธีเก็บข้อมูลคลินิก
+└── plan.md                         แผนงาน + สถานะ
 ```
 
 ---
 
-## การติดตั้ง (Setup)
-
-### Python Environment (Track A)
+## การติดตั้ง
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install torch torchvision numpy scipy open3d trimesh matplotlib
+# conda env "dent" (py3.11): opencv, open3d, trimesh, scipy, scikit-image, matplotlib, manifold3d
+pip install -r requirements.txt
 ```
 
-### Test Curvature Module (S1 — already working)
+## รัน pipeline (คำสั่งเดียว)
 
 ```bash
-python src/curvature_density.py data/max-planck.obj --out-dir output/
-# Output: output/max-planck_density.ply + output/max-planck_density.png
-# Expected: nose/lips/ears/eye rims = hot (red), cheeks/forehead = cool (blue)
-```
-
-### Track B — JawTrack Pipeline (🎯 โฟกัสปัจจุบัน)
-
-**เป้าหมาย:** ทำงานอัตโนมัติทั้งหมด — input = ไฟล์ IntraOral (`.ply` + `.png` texture) + วิดีโอ TrueDepth → output = **การแสดงผล JawMotion** (คล้าย MetiSmile) ทำเรียง 3 รูปแบบ: (1) marker ติดฟัน → (2) marker ไม่ติดฟัน → (3) markerless/photogrammetry
-
-**สถานะ (รูปแบบ 1, อัปเดต 25 มิ.ย.):**
-- ✅ **Auto-extract marker จาก PLY** (`extract_dental_markers.py`) — 3D vertex-color ring clustering + annulus check; ข้อมูลจริง **Upper เจอ 4 / Lower เจอ 2**
-- ✅ **Visualization + Orchestrator** (`visualize_jaw.py`, `run_pipeline.py`) — Open3D + คำสั่งเดียว scan→JawMotion (validate render แล้ว)
-- ✅ pipeline 3D (localizer → scale_verify → jaw_tracker → registration) + **31 unit test ผ่าน**
-- 🔴 **Lower jaw เจอแค่ 2 marker** (ต้องการ ≥3 สำหรับ SVD) → รอตัดสินใจสแกนใหม่ / method 2 (geometry)
-- ⬜ `marker_detector.py` ยังเป็น **HSV** — รอวิดีโอ TrueDepth จริงเพื่อทำ ring detector (Gap 1)
-
-คำสั่ง (รูปแบบ 1) — `dental_markers.json` สกัดอัตโนมัติแล้ว:
-
-```bash
-pip install -r requirements.txt   # opencv-python, open3d, trimesh, pytest
-
-# 🎯 One-command orchestrator: scan + วิดีโอ → JawMotion
-#    stage ที่ยังไม่มี input (วิดีโอ/depth) จะถูกข้ามพร้อมแจ้งเตือน
+# marker-based (แบบ 1/2): scan + วิดีโอ → JawMotion  (stage ที่ยังไม่มี input จะถูกข้ามพร้อมแจ้ง)
 python JawTrack/run_pipeline.py \
     --upper-ply data/IntraOral_JawTrack/2026-06-10_100_591-UpperJaw.ply \
     --lower-ply data/IntraOral_JawTrack/2026-06-10_100_591-LowerJaw.ply \
     --video jaw_motion.mp4 --depth-dir data/session01/depth \
     --intrinsics intrinsics.json --out-dir output/run01
 
-# --- หรือรันทีละ stage ---
-
-# B0: Auto-extract marker 3D จาก PLY (texture) → dental_markers.json
-python JawTrack/extract_dental_markers.py \
-    --upper data/IntraOral_JawTrack/2026-06-10_100_591-UpperJaw.ply \
-    --lower data/IntraOral_JawTrack/2026-06-10_100_591-LowerJaw.ply \
-    --out output/dental_markers.json --debug
-
-# B3a: ตรวจจับ marker จากวิดีโอ iPhone (HSV เดิม — รอปรับเป็น ring/shape-aware)
-python JawTrack/marker_detector.py jaw_motion.mp4 --out output/detections.json
-
-# B3b: Back-project 2D → 3D ด้วย depth map (.npy หน่วยเมตร) + intrinsics จาก ARKit
-python JawTrack/marker_localizer.py output/detections.json intrinsics.json \
-    --depth-dir data/session01/depth --rgb-size 1920 1440 --out output/points3d.json
-
-# B4: ตรวจ scale เทียบ Intraoral Scan (ต้องผ่าน ±0.1 mm ก่อนไปต่อ — exit code 1 ถ้าไม่ผ่าน)
-python JawTrack/scale_verify.py dental_markers.json output/points3d.json
-
-# B5: 6DOF ต่อ frame (--auto-label จับคู่ marker id อัตโนมัติจากระยะห่างระหว่าง marker)
-python JawTrack/jaw_tracker.py dental_markers.json output/points3d.json \
-    --auto-label --out output/jaw_motion.json
-
-# S5: Registration เข้า dental frame (รองรับ transform mesh ด้วย)
-python JawTrack/registration.py landmarks_cam.json landmarks_dental.json --out output/transform.json
-
-# S5: แสดงผล JawMotion (Open3D) — interactive หรือ --render-frames DIR สำหรับ headless
-python JawTrack/visualize_jaw.py output/jaw_motion.json \
-    --upper-ply data/IntraOral_JawTrack/2026-06-10_100_591-UpperJaw.ply \
-    --lower-ply data/IntraOral_JawTrack/2026-06-10_100_591-LowerJaw.ply
+# markerless (แบบ 3): ใช้ mesh เป็น template, ICP เข้า depth cloud
+python JawTrack/run_pipeline.py --track-mode markerless \
+    --upper-ply ...UpperJaw.ply --lower-ply ...LowerJaw.ply \
+    --depth-dir data/session01/depth --intrinsics intrinsics.json --out-dir output/run01
 ```
 
-`dental_markers.json` = ตำแหน่ง marker จาก Intraoral Scan (หน่วย mm):
-`{"upper": {"U1": [x,y,z], ...}, "lower": {"L1": [x,y,z], ...}}`
-
-### Run Tests (Track B — ไม่ต้องใช้ข้อมูลคลินิก)
+## เก็บข้อมูลด้วย iPhone → ตรวจ format
 
 ```bash
-pytest JawTrack/tests/ -v   # 31 tests: synthetic ground-truth (รวม hinge-motion end-to-end RMSE ≤ 0.5 mm + ring-marker extraction)
+# แอป JawTrackCapture (ดู JawTrackCapture/SETUP.md) เขียน session ตรง format ของ pipeline
+python JawTrack/validate_capture.py data/session_YYYYMMDD_HHmmss   # PASS = พร้อมเข้า pipeline
 ```
 
-### COLMAP (Track A — S2)
+## รันเทสต์ (ไม่ต้องใช้ข้อมูลคลินิก)
 
 ```bash
-# macOS
-brew install colmap
-
-# Run SfM on face photos
-colmap automatic_reconstructor --workspace_path output/colmap/ --image_path data/face_photos/
+cd JawTrack && python -m pytest tests/ -q   # 80 tests: synthetic ground-truth ทั้ง 3 รูปแบบ
 ```
 
 ---
 
-## Sprint Status
+## สถานะปัจจุบัน (สรุป)
 
-| Sprint | สัปดาห์ | เนื้อหา | สถานะ |
-|---|---|---|---|
-| S0 | W1 | Env + Architecture + Data Collection Planning | ✅ Done |
-| S1 | W2–3 | Curvature Module (κ₁,κ₂ + QEM + Density Map) | ✅ Done |
-| S2 | W4–5 | CG-Soup Init + DiffSoup Pipeline | 🔲 |
-| S3 | W6 | Regularization + Metrics (PSNR/SSIM/LPIPS) | 🔲 |
-| S4 | W7–8 | Marker Detection + 3D Localization + Scale Verify | 🟡 pipeline + auto-extract จาก PLY ✅ — ring detector (วิดีโอ) รอวิดีโอจริง |
-| S5 | W9–10 | SVD 6DOF + Registration + JawMotion Visualization | 🟡 6DOF + viz (Open3D) + orchestrator ✅ — รอข้อมูลวิดีโอ end-to-end |
-| S6 | W11 | CI-TRANSFORM Export + Team 1 API + PDPA | 🔲 |
-| S7 | W12–13 | User Testing (≥10 volunteers) | 🔲 |
-| S8 | W14 | Performance Tuning + Final Demo | 🔲 |
+- ✅ **Pipeline 3 มิติ marker-agnostic** (localizer → scale_verify → jaw_tracker → registration) + viz + orchestrator
+- ✅ **แบบ 1** detector หลายวิธี (colour / relief / panorama B1 / fusion C1 / sphere-fit) — ข้อมูลจริง: บน 4/4, ล่าง 2/2 (texture ล่างเสีย → รอรีสแกน)
+- ✅ **แบบ 2** ArUco detector + RGB-only PnP + carrier→dental registration + สเปก carrier
+- ✅ **แบบ 3** Depth-ICP (core + depth→cloud + wire) ยืนยัน template บน mesh จริง
+- ✅ **แอปเก็บข้อมูล iPhone** (`JawTrackCapture/`) — build + ถ่ายจริง + validator ผ่าน
+- ✅ **ออกแบบ marker/carrier พิมพ์ 3D** — โดม (sphere-fit id), clip แนบฟันจริง (`tools/make_conforming_clip.py`), lower carrier ชิ้นเดียว (`tools/make_lower_carrier.py`)
+- 🔴 **รอวิดีโอ TrueDepth จริง** เพื่อรัน end-to-end + งาน smoothing (ดู `docs/clinic_data_collection.md`)
 
----
-
-## ข้อมูลที่ต้องเก็บ (Data Collection Checklist)
-
-### Track A
-- [ ] ภาพถ่ายใบหน้าทั้งหน้า ≥ 40 มุม (extra-oral, ขณะยิ้มเห็นฟัน)
-- [ ] ชุด "ยิ้มเห็นฟัน" สำหรับ bridge registration
-- [ ] COLMAP reconstruction สำเร็จ
-
-### Track B (**ต้องทำตาม Marker Protocol**)
-- [ ] **Intraoral Scan WITH Markers** (SHINING 3D) — ตรวจสอบว่าวันแรกได้ทำหรือยัง
-- [ ] วิดีโอ iPhone TrueDepth ขณะเคลื่อนไหวขากรรไกร (jaw open/close/lateral)
-
-### Track C
-- [ ] สัญญา API กับ Team 1 (Zero Jaw Position + CI-TRANSFORM spec)
+รายละเอียด: [plan.md](plan.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
+[docs/pattern1_remaining.md](docs/pattern1_remaining.md) / [2](docs/pattern2_remaining.md) / [3](docs/pattern3_remaining.md) ·
+[docs/clinic_data_collection.md](docs/clinic_data_collection.md)
 
 ---
 
-## ข้อสำคัญ (Key Points)
+## หลักการสำคัญ
 
-- **ขอบเขต Track A:** ใบหน้าทั้งหน้า (extra-oral) — ไม่ใช่ภายในช่องปาก
-- **ขอบเขต Track B:** Marker-Based เท่านั้น — ไม่ใช้ FreeMoCap หรือ Software Landmarks
-- **Intraoral Scan:** ใช้เป็น Ground-Truth Reference สำหรับ Marker Positions ใน Dental Frame — ไม่ใช่ output ของ Track A
-- **Scale:** ไม่มีปัญหา Scale Ambiguity เพราะ Intraoral Scanner มี Absolute Scale ในตัว
+- **Marker-Based เท่านั้น** (แบบ 1/2) — ไม่ใช้ FreeMoCap / software landmarks
+- **IntraOral Scan = Ground-Truth** ของตำแหน่ง marker ในกรอบพิกัดฟัน + ให้ **absolute scale** (ไม่มี scale ambiguity)
+- ขากรรไกร**ล่าง**คือส่วนที่เคลื่อน → ต้องมี ≥3 marker/arch สำหรับ SVD
 
----
+## อ้างอิง
 
-## เอกสารเพิ่มเติม (Documentation)
-
-- [Architecture Report](docs/ARCHITECTURE.md) — Data flow + module map + critical dependencies
-- [Project Proposal](CG-Soup_Jaw-Tracking_ข้อเสนอโครงการรวม.md) — Full proposal (TH+EN)
-- [Sprint Plan](plan.md) — Detailed sprint breakdown + risks
-
----
-
-## อ้างอิง (References)
-
-- [DiffSoup (CVPR 2026)](https://arxiv.org/abs/2603.27151)
-- [DiffSoup Code](https://github.com/kenji-tojo/diffsoup)
-- [COLMAP](https://colmap.github.io/)
-- Apple ARKit / TrueDepth documentation
+- Apple ARKit / AVFoundation TrueDepth documentation
+- OpenCV ArUco · Open3D · trimesh

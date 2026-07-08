@@ -1,8 +1,9 @@
-# Python
+.claude/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
-
-# Generated / synthetic outputs (patient data must never be committed)
 output/
+data/
+tools/
+.mcp.json
