@@ -1,191 +1,191 @@
-# JawTrack — รายการเก็บข้อมูลคลินิก (รวมทุกรูปแบบ) + วิธีเก็บละเอียด
+# JawTrack — clinic data-collection list (all approaches) + detailed how-to
 
-> อัปเดต 2026-06-26 | Team 4 | CP-2026-A4
-> เอกสารกลางที่ `pattern1/2/3_remaining.md` อ้างถึง — โค้ดทั้ง 3 รูปแบบเดินถึง "กำแพงข้อมูลจริง" พร้อมกันแล้ว
-> **หลักการ: เก็บรอบเดียวให้ครบ** สิ่งที่ค้างทุกรูปแบบบรรจบที่ของไม่กี่ชิ้น (วิดีโอ TrueDepth + รีสแกนล่าง)
+> Updated 2026-06-26 | Team 4 | CP-2026-A4
+> The central document that `pattern1/2/3_remaining.md` reference — all 3 approaches' code has reached the "real-data wall" together
+> **Principle: collect everything in one round.** What remains for every approach converges on a few items (a TrueDepth video + a lower rescan)
 >
-> 🎯 โฟกัส = การเคลื่อนไหวขากรรไกร (Jaw Motion) ทั้ง 3 รูปแบบ
+> 🎯 Focus = jaw motion, all 3 approaches
 
 ---
 
-## 0. ทำไมเก็บทีเดียว — ของชิ้นเดียวใช้ได้หลายรูปแบบ
+## 0. Why collect it all at once — one item serves several approaches
 
-| ข้อมูล | P1 (marker ฟัน) | P2 (carrier) | P3 (markerless) |
+| Data | P1 (tooth marker) | P2 (carrier) | P3 (markerless) |
 |---|:---:|:---:|:---:|
 | D1 Camera intrinsics | ✅ | ✅ | ✅ |
-| D2 IntraOral scan + marker (บน+ล่าง) | ✅ | — | ✅ (ใช้แค่รูปทรง) |
-| D3 Bite scan (สบฟัน) | ✅ | ✅ | ✅ |
-| D4a วิดีโอ TrueDepth — marker บนฟัน | ✅ | — | ✅ ♻️ |
-| D4b วิดีโอ TrueDepth — ใส่ carrier | — | ✅ | — |
-| D5 ผลิต carrier + ArUco | — | ✅ | — |
-| D6 สแกน carrier-on-teeth | — | ✅ | — |
-| D7 Validation set (≥10 คน) | ✅ | ✅ | ✅ |
-| D8 Spec อุปกรณ์ + ยืนยัน format | ✅ | ✅ | ✅ |
+| D2 IntraOral scan + marker (upper+lower) | ✅ | — | ✅ (geometry only) |
+| D3 Bite scan (occlusion) | ✅ | ✅ | ✅ |
+| D4a TrueDepth video — marker on the teeth | ✅ | — | ✅ ♻️ |
+| D4b TrueDepth video — wearing the carrier | — | ✅ | — |
+| D5 Manufacture carrier + ArUco | — | ✅ | — |
+| D6 Carrier-on-teeth scan | — | ✅ | — |
+| D7 Validation set (≥10 people) | ✅ | ✅ | ✅ |
+| D8 Device spec + format confirmation | ✅ | ✅ | ✅ |
 
-> 🔑 **กุญแจประหยัด:** วิดีโอ **D4a (marker บนฟัน)** ใช้ได้ทั้ง P1 *และ* P3 — เพราะ P3 markerless
-> อ่าน *รูปทรงฟัน* ไม่สนใจ marker. ยิ่งกว่านั้น คลิปเดียวกันให้ **P1 = ค่าอ้างอิง (ground truth)**
-> เทียบกับ **P3 = markerless** บนเฟรมเดียวกัน → ได้ผลวัดความแม่น **C-P3c ฟรีในตัว** (ไม่ต้องถ่ายเพิ่ม)
-
----
-
-## 1. อุปกรณ์ที่ต้องมี (เตรียมก่อนวันเก็บ)
-
-- **iPhone มี TrueDepth** (Face ID, รุ่น X ขึ้นไป) + แอปบันทึก **RGB + depth + intrinsics + timestamp พร้อมกัน**
-  - ✅ **แอปเขียนแล้ว (2026-07-02): `JawTrackCapture/`** — export ตรง format pipeline เป๊ะ
-    (depth .npy float32 เมตร / intrinsics ที่ความละเอียด depth / RGB 4:3 คู่ FOV depth / t_ms ใน session.json)
-    วิธีติดตั้ง+ใช้: `JawTrackCapture/SETUP.md` (ต้องมี Xcode + iPhone จริง)
-  - **ตรวจ session ที่ถ่ายด้วย `JawTrack/validate_capture.py <session_dir>`** ก่อนลงคลินิกทุกครั้ง
-    (จับ: หน่วยผิด mm/เมตร, RGB 16:9 คู่ depth 4:3, intrinsics ผิดความละเอียด, เฟรมไม่ครบคู่)
-  - ⚠️ ยังไม่ได้ build ลงเครื่องจริง — เหลือ: ติดตั้ง Xcode → build → ถ่ายทดสอบ 1 คลิป → รัน validator
-- **IntraOral scanner** (SHINING 3D หรือเทียบเท่า) ที่ export **PLY มี texture (mm)**
-- **Fiducial markers** ติดฟัน — **รุ่นใหม่ = โดมพิมพ์ 3 มิติ (relief + สี) ตาม `docs/printed_marker_spec.md`**
-  พิมพ์ทั้ง 2 แบบไปเทียบ: (A) สตั๊ดติดฟันรายจุด, (B) clip/splint พิมพ์รวม. โดมแก้ปม texture ของ marker flush เดิม
-  (ตรวจจากรูปทรงด้วย sphere-fit → ไม่พึ่ง texture, ขนาดโดม = ID). เตรียม+สแกนทดสอบ 1 ชิ้นก่อนผลิตจริง (เช็คการแยกขนาด)
-- **Checkerboard** พิมพ์บนแผ่นแข็งเรียบ (เช่น 9×6 ช่อง ช่องละ 25 mm) สำหรับ calibrate (ถ้าแอปไม่ส่ง intrinsics)
-- **(P2)** carrier/clutch ที่ผลิตตาม `docs/pattern2_carrier_spec.md` + ArUco ติดแล้ว
-- ขาตั้ง/ที่พิงศีรษะ, ไฟส่องสม่ำเสมอ (กันเงา/แสงสะท้อนบนฟัน), น้ำยาเป่าฟันแห้ง
+> 🔑 **The money-saver:** the **D4a (marker on the teeth)** video serves both P1 *and* P3 — because P3 markerless
+> reads *tooth geometry* and ignores the marker. Better yet, the same clip gives **P1 = reference (ground truth)**
+> versus **P3 = markerless** on the same frames → yields the accuracy measurement **C-P3c for free** (no extra shoot).
 
 ---
 
-## 2. D1 — Camera intrinsics (กล้อง iPhone)
+## 1. Equipment needed (prepare before collection day)
 
-**ใช้ทำอะไร:** backprojection (P1/P3) และ PnP (P2) ต้องรู้ `fx, fy, cx, cy` **ที่ความละเอียดของ depth map**.
+- **An iPhone with TrueDepth** (Face ID, model X or newer) + an app recording **RGB + depth + intrinsics + timestamp together**
+  - ✅ **app written (2026-07-02): `JawTrackCapture/`** — exports the exact pipeline format
+    (depth .npy float32 meters / intrinsics at depth resolution / RGB 4:3 matching depth FOV / t_ms in session.json)
+    install+use: `JawTrackCapture/SETUP.md` (needs Xcode + a real iPhone)
+  - **validate every captured session with `JawTrack/validate_capture.py <session_dir>`** before every clinic visit
+    (catches: wrong units mm/meters, RGB 16:9 paired with 4:3 depth, intrinsics at the wrong resolution, unpaired frames)
+  - ⚠️ not yet built onto a real device — remaining: install Xcode → build → capture 1 test clip → run the validator
+- **An IntraOral scanner** (SHINING 3D or equivalent) exporting a **textured PLY (mm)**
+- **Fiducial markers** on the teeth — **new generation = 3D-printed domes (relief + colour) per `docs/printed_marker_spec.md`**
+  print both variants for comparison: (A) per-tooth bonded studs, (B) a combined printed clip/splint. The dome fixes the texture issue of the old flush markers
+  (detected by geometry via sphere-fit → no texture dependence, dome size = ID). Prepare + test-scan 1 piece before mass production (check size separation)
+- **A checkerboard** printed on a flat rigid board (e.g. 9×6 cells, 25 mm each) for calibration (if the app doesn't provide intrinsics)
+- **(P2)** a carrier/clutch made per `docs/pattern2_carrier_spec.md` + ArUco attached
+- A stand/head rest, even lighting (avoid shadows/reflections on the teeth), air syringe to dry the teeth
 
-**วิธีเก็บ — เลือกทางใดทางหนึ่ง:**
-1. **(แนะนำ) ดึงจาก ARKit ตรง ๆ** — แอปบันทึก `ARFrame.camera.intrinsics` ต่อเฟรม (ปกติคงที่ทั้งคลิปถ้า lock focus). เซฟเป็น `intrinsics.json` ที่ความละเอียด depth.
-2. **Checkerboard calibration** (ถ้าแอปไม่ส่ง) — ถ่าย checkerboard ~20 มุม/ระยะต่างกัน (เอียง, ใกล้-ไกล) ที่ **ความละเอียดเดียวกับ depth stream** → `cv2.findChessboardCorners` + `cv2.calibrateCamera` → ได้ K + distortion.
+---
 
-**format ที่โค้ดรับ** (`marker_localizer.CameraIntrinsics.from_json`):
+## 2. D1 — Camera intrinsics (iPhone camera)
+
+**Used for:** backprojection (P1/P3) and PnP (P2) need `fx, fy, cx, cy` **at the depth-map resolution**.
+
+**How to collect — pick one:**
+1. **(Recommended) pull straight from ARKit** — the app records `ARFrame.camera.intrinsics` per frame (usually constant across the clip if focus is locked). Save as `intrinsics.json` at depth resolution.
+2. **Checkerboard calibration** (if the app doesn't provide it) — shoot the checkerboard from ~20 angles/distances (tilted, near-far) at **the same resolution as the depth stream** → `cv2.findChessboardCorners` + `cv2.calibrateCamera` → gives K + distortion.
+
+**Format the code accepts** (`marker_localizer.CameraIntrinsics.from_json`):
 ```json
 {"fx": 590.0, "fy": 590.0, "cx": 320.0, "cy": 240.0, "width": 640, "height": 480}
 ```
-**เกณฑ์ผ่าน:** reprojection error ตอน calibrate < 0.5 px; `width/height` ใน json = ขนาด depth map เป๊ะ.
-**ข้อควรระวัง:** ถ้า RGB กับ depth คนละความละเอียด (เช่น RGB 1920×1440 vs depth 640×480) ต้องรู้ทั้งคู่ → โค้ด rescale ด้วย `--rgb-size`. **intrinsics ต้องอิงความละเอียด depth เสมอ.**
+**Pass criterion:** reprojection error at calibration < 0.5 px; `width/height` in the json = the exact depth-map size.
+**Caution:** if RGB and depth have different resolutions (e.g. RGB 1920×1440 vs depth 640×480), you must know both → the code rescales with `--rgb-size`. **Intrinsics must always be relative to the depth resolution.**
 
 ---
 
-## 3. D2 — IntraOral scan ติด marker (บน + ล่าง)  🔴 **มีงานบังคับ: รีสแกนล่าง**
+## 3. D2 — IntraOral scan with markers (upper + lower)  🔴 **mandatory work: rescan the lower**
 
-**ใช้ทำอะไร:** ตำแหน่ง 3D ของ marker ในกรอบฟัน (P1) และ *รูปทรง* arch เป็น template (P3).
+**Used for:** the 3D positions of markers in the dental frame (P1) and the arch *geometry* as a template (P3).
 
-**สถานะปัจจุบัน:** มีสแกนแล้ว `2026-06-10_100_591-{Upper,Lower}Jaw.ply` — **บน 4 marker ครบ**, **ล่างได้แค่ 2**
-(posterior texture เสียเป็น mosaic → อีก 2 marker หาย). **ขากรรไกรล่าง = ส่วนที่เคลื่อน ต้องมี ≥3 marker
-→ ต้องรีสแกนล่างใหม่ (C2/hard requirement).** ถ้าไม่รีสแกน P1 รันจริงไม่ได้แม้โค้ดเสร็จ 100%.
+**Current status:** a scan exists, `2026-06-10_100_591-{Upper,Lower}Jaw.ply` — **upper 4 markers complete**, **lower only 2**
+(posterior texture degraded to mosaic → the other 2 markers lost). **The lower jaw = the moving part, needs ≥3 markers
+→ the lower must be rescanned (C2/hard requirement).** Without a rescan, P1 can't run for real even if the code is 100% done.
 
-**วิธีเก็บ:**
-1. **ติด marker ก่อน** — บนผิวฟัน **ด้านแก้ม (buccal)** ทั้งบนและล่าง **≥4 จุด/arch กระจายทั่วส่วนโค้ง**
-   (หน้า-กลาง-หลัง ทั้งซ้าย-ขวา) ไม่กระจุก ไม่อยู่แนวเส้นตรงเดียว
-2. **เป่าฟันให้แห้ง** ลดน้ำลาย/แสงสะท้อน (สาเหตุหลักที่ texture เพี้ยน)
-3. **สแกนทั้ง arch ขณะ marker ติดอยู่** — สแกนช้า ๆ ครอบคลุม **ผิว buccal ฟันกรามหลัง** ให้ครบ
-   (จุดที่รอบก่อนพัง). export **textured PLY (+ PNG)** หน่วย **mm**
-4. **ตรวจก่อนถอด marker** — เปิดดู texture ฟันหลัง: ต้องเห็นวงแหวน marker ชัด ≥4 จุด/arch,
-   ไม่มี mosaic/รูดำ. **ถ้า posterior เสีย → สแกนซ้ำทันที** (ห้ามรอ)
+**How to collect:**
+1. **Attach the markers first** — on the **buccal** tooth surface, both upper and lower, **≥4 points/arch spread across the arch**
+   (anterior-middle-posterior, both left-right), not clustered, not in a single straight line
+2. **Dry the teeth** to reduce saliva/reflections (the main cause of distorted texture)
+3. **Scan the whole arch while the markers are attached** — scan slowly, fully covering the **buccal posterior molar surface**
+   (the area that broke last time). Export a **textured PLY (+ PNG)** in **mm**
+4. **Check before removing the markers** — inspect the posterior tooth texture: must clearly see ≥4 marker rings/arch,
+   no mosaic/black holes. **If the posterior is degraded → rescan immediately** (don't wait)
 
-**เกณฑ์ผ่าน:** ทั้งบนและล่างมี **≥3 (เป้า 4) marker** อ่านออกจาก texture, posterior ไม่ dropout, units mm,
-ขนาด bbox สมจริง (~70×62×30 mm). บันทึกชื่อไฟล์ + วันที่ + คนไข้/อาสาสมัคร.
+**Pass criterion:** both upper and lower have **≥3 (target 4) markers** readable in the texture, no posterior dropout, units mm,
+realistic bbox (~70×62×30 mm). Record the filename + date + patient/volunteer.
 
-> P3 ใช้ได้แม้ texture ล่างเสีย (อ่านรูปทรง) — แต่ **P1 ใช้ไม่ได้** ถ้า marker ล่าง <3 → ยังต้องรีสแกนเพื่อ P1 อยู่ดี.
-
----
-
-## 4. D3 — Bite scan (ท่าสบฟัน = Zero Jaw Position)
-
-**ใช้ทำอะไร:** นิยาม "ตำแหน่งศูนย์" ของขากรรไกร (T_jaw = identity ตอนสบฟัน) เป็นกรอบอ้างอิงของการเคลื่อนทั้งหมด.
-
-**วิธีเก็บ:** ให้สบฟันปกติ (centric occlusion) แล้ว **scan bite registration** (สแกนด้านแก้มขณะสบ
-ให้เห็นทั้งบน+ล่างในเฟรมเดียว) → ได้ความสัมพันธ์ pose บน↔ล่าง ตอนปิดสนิท.
-**เกณฑ์ผ่าน:** align mesh บน+ล่าง เข้าหากันได้จาก bite นี้ (ใช้ตั้ง zero ใน `visualize_jaw`/exporter).
+> P3 works even if the lower texture is degraded (reads geometry) — but **P1 doesn't** if lower markers <3 → a rescan for P1 is still required.
 
 ---
 
-## 5. D4 — วิดีโอ iPhone TrueDepth (หัวใจที่ทุกรูปแบบรอ)
+## 4. D3 — Bite scan (occlusion pose = Zero Jaw Position)
 
-**ใช้ทำอะไร:** input การเคลื่อนไหวจริง — ปลดล็อก end-to-end ทั้ง P1/P2/P3 + งาน smoothing (P1#4, P2-4, P3-4).
+**Used for:** defining the jaw's "zero position" (T_jaw = identity at occlusion) as the reference frame for all motion.
 
-**ท่าการเคลื่อนไหว (ทุกคลิป) — อย่างละ ~3 รอบ ช้า ๆ:**
-1. นิ่งสบฟัน 2–3 วินาที (เฟรมอ้างอิง zero)
-2. **อ้า–หุบ** ปาก
-3. **ยื่นคาง** ไปหน้า (protrusion)
-4. **เยื้องซ้าย–ขวา** (lateral excursion)
-
-**เงื่อนไขการถ่าย (สำคัญต่อคุณภาพ depth):**
-- ระยะ **~20–30 cm** ให้ฟัน/marker อยู่ในเฟรมและในระยะ depth ที่ TrueDepth แม่น (ใกล้สุดที่ชัด)
-- **ไฟสม่ำเสมอ ไม่ย้อนแสง**, ฟันไม่สะท้อนวาบ, **อ้าพอให้เห็นฟัน/marker** ตลอด
-- **lock exposure/focus**, ปิด beauty filter, **≥30 fps**, กันภาพเบลอ (เคลื่อนช้า)
-- ศีรษะนิ่งที่สุด (ขยับกล้องแทนถ้าจำเป็น) — ทุกวิธี track เทียบกล้อง
-- ตรวจว่า **depth ไม่เป็น NaN ทั้งบริเวณฟัน** (TrueDepth ที่ระยะ/มุมแคบบางทีรูหาย)
-
-**ต้องถ่าย 2 แบบ (ตามรูปแบบ):**
-- **D4a — marker ติดบนฟัน** (ทำพร้อม D2 ขณะ marker ยังอยู่) → ใช้ **P1** และ **P3** *และ* เป็นคลิปเทียบ C-P3c
-- **D4b — ใส่ carrier (ArUco)** → ใช้ **P2** (ทำหลังผลิต carrier D5; อาจเป็นคนละ session)
-
-**เกณฑ์ผ่าน:** ทุกคลิปมี RGB+depth+intrinsics+timestamp ครบ, ≥30fps, depth บริเวณฟันใช้ได้,
-(D4a/b) marker/ArUco เห็นชัดใน RGB ส่วนใหญ่ของเฟรม.
-
-> **บันทึกคู่กัน:** คลิป ↔ สแกน D2 ↔ intrinsics D1 ของ "คนเดียวกัน/ครั้งเดียวกัน" ต้องจับคู่ได้ (ตั้งชื่อ/โฟลเดอร์ให้ชัด).
+**How to collect:** have them bite normally (centric occlusion) then **scan a bite registration** (scan the buccal side while biting
+so both upper+lower are in one frame) → gives the upper↔lower pose relationship when fully closed.
+**Pass criterion:** the upper+lower meshes can be aligned to each other from this bite (used to set zero in `visualize_jaw`/exporter).
 
 ---
 
-## 6. D5 + D6 — เฉพาะ Pattern 2 (carrier)
+## 5. D4 — iPhone TrueDepth video (the core every approach is waiting on)
 
-**D5 ผลิต carrier + ติด ArUco** — ตาม `docs/pattern2_carrier_spec.md`:
-DICT_4X4_50, id บน 0–3 / ล่าง 10–13, marker 6–8 mm, **≥4/arch**, **กระจายแกนลึก ≥4 mm (ห้ามระนาบเดียว)**,
-ผิวด้าน, clutch แข็งยึดแน่น. **วัด layout จริง (CAD/CMM) → `carrier_markers.json`** (mm, จุดศูนย์กลาง marker).
-*เกณฑ์ผ่าน:* ผ่าน checklist ในสเปก; ค่า z ใน json ไม่เท่ากันทุกตัว (ยืนยัน non-coplanar).
+**Used for:** the real motion input — unblocks end-to-end for P1/P2/P3 + the smoothing work (P1#4, P2-4, P3-4).
 
-**D6 สแกน carrier-on-teeth** (ถ้า layout วัดจาก CAD = carrier frame, ไม่ใช่กรอบฟัน):
-สวม carrier บนฟันแล้ว **สแกนให้เห็นทั้ง marker ของ carrier และฟัน** ในกรอบเดียว → ใช้ทำ
-registration carrier→dental (P2-2). *ถ้าวัด layout จากสแกนบนฟันโดยตรง = อยู่กรอบฟันแล้ว → ข้าม D6 (registration = identity).*
-*เกณฑ์ผ่าน:* รู้ตำแหน่ง marker ทั้ง 4+/arch ทั้งในกรอบ carrier และกรอบฟัน (≥3 ร่วม/arch).
+**Motions (every clip) — ~3 slow reps each:**
+1. Hold occlusion for 2–3 seconds (the zero reference frame)
+2. **Open–close** the mouth
+3. **Protrude** the chin forward (protrusion)
+4. **Lateral left–right** (lateral excursion)
 
----
+**Shooting conditions (critical for depth quality):**
+- distance **~20–30 cm** so the teeth/markers are in frame and within the depth range where TrueDepth is accurate (nearest sharp)
+- **even lighting, no backlight**, teeth don't glare, **open enough to see the teeth/markers** throughout
+- **lock exposure/focus**, disable beauty filter, **≥30 fps**, avoid motion blur (move slowly)
+- keep the head as still as possible (move the camera instead if needed) — every method tracks relative to the camera
+- verify **depth isn't NaN across the tooth region** (TrueDepth sometimes drops holes at close range/narrow angles)
 
-## 7. D7 — ชุด Validation (อาสาสมัคร ≥10 คน, สำหรับ S7)
+**Must shoot 2 variants (by approach):**
+- **D4a — marker on the teeth** (do it with D2 while the markers are still on) → serves **P1** and **P3** *and* is the comparison clip C-P3c
+- **D4b — wearing the carrier (ArUco)** → serves **P2** (do it after making the carrier D5; may be a separate session)
 
-**ใช้ทำอะไร:** วัดสเปกเป้าหมาย **RMSE ≤ 0.5 mm, ≥30 fps**.
-**วิธีเก็บ:** ทำซ้ำ **D1+D2+D3+D4** กับอาสาสมัคร **≥10 คน** (เก็บโปรโตคอลเดียวกันทุกคน).
-สำหรับ C-P3c: ใช้คลิป D4a เทียบ P1 (อ้างอิง) vs P3 (markerless) คนเดียวกัน.
-**เกณฑ์ผ่าน:** ครบ ≥10 ชุดที่ผ่านเกณฑ์คุณภาพ D2/D4; มี ground-truth พอคำนวณ RMSE.
-**PDPA:** ขอความยินยอม, เข้ารหัสจัดเก็บ, วางแผนลบข้อมูลดิบ.
+**Pass criterion:** every clip has RGB+depth+intrinsics+timestamp complete, ≥30fps, usable depth over the tooth region,
+(D4a/b) markers/ArUco clearly visible in RGB for most frames.
 
----
-
-## 8. D8 — Spec อุปกรณ์ + ยืนยัน format (ไม่ใช่ "ถ่าย" แต่ต้องได้มาก่อนปิดงาน)
-
-- **format depth ของแอป:** ยืนยัน field ที่ export — depth เป็น **เมตร** หรือไม่, invalid = NaN/0,
-  ชื่อไฟล์ต่อเฟรม (โค้ดคาด `depth_{frame:06d}.npy`, float32, ทีละเฟรม), หน่วย/แกนของ intrinsics
-  (ตรวจอัตโนมัติด้วย `JawTrack/validate_capture.py`)
-- **อุปกรณ์:** รุ่น iPhone, รุ่น IntraOral scanner, ความละเอียด RGB/depth จริง
-
-> format ที่โค้ดคาดไว้ตอนนี้ (ปรับได้ถ้าแอปต่าง): depth `.npy` float32 เมตร ต่อเฟรม, NaN/0 = invalid,
-> intrinsics.json (§2). ถ้าต่างจากนี้ → งาน P1#3 ปรับ loader ให้ตรง.
+> **Record them paired:** clip ↔ D2 scan ↔ D1 intrinsics of "the same person/same session" must be matchable (name folders clearly).
 
 ---
 
-## 9. ลำดับเก็บใน 1 session (ประหยัด ไม่ต้องทำซ้ำ)
+## 6. D5 + D6 — Pattern 2 only (carrier)
 
-1. **D1** — ยืนยัน/ตั้ง intrinsics (หรือถ่าย checkerboard)
-2. **ติด marker** ฟันบน+ล่าง (≥4/arch, buccal, กระจาย) → **เป่าแห้ง**
-3. **D2** — IntraOral scan ทั้ง 2 arch ขณะ marker ติด → **ตรวจ texture posterior ก่อนถอด** (ไม่ผ่าน=สแกนซ้ำ)
-4. **D3** — bite scan (สบฟัน)
-5. **D4a** — วิดีโอ TrueDepth ขณะ marker ติด (อ้า-หุบ/ยื่น/เยื้อง ×3) → ได้ P1 + P3 + C-P3c
-6. **ถอด marker**
-7. **(P2 — อาจคนละวันหลังผลิต carrier)** สวม carrier → **D6** สแกน carrier-on-teeth → **D4b** วิดีโอใส่ carrier
-8. ทำซ้ำ 1–6 (และ 7) กับอาสาสมัคร **≥10 คน** = **D7**
-9. คู่ขนาน: ยืนยัน **D8** (format/อุปกรณ์) กับทีมแอป + รัน `validate_capture.py` กับคลิปแรก
+**D5 manufacture carrier + attach ArUco** — per `docs/pattern2_carrier_spec.md`:
+DICT_4X4_50, ids upper 0–3 / lower 10–13, markers 6–8 mm, **≥4/arch**, **depth spread ≥4 mm (not coplanar)**,
+matte surface, rigid clutch firmly attached. **Measure the real layout (CAD/CMM) → `carrier_markers.json`** (mm, marker center points).
+*Pass criterion:* passes the spec checklist; the z values in the json are not all equal (confirms non-coplanar).
 
-> **ก่อนลงคลินิกต้องชัวร์:** แอปบันทึก depth+RGB+intrinsics+timestamp พร้อมกันได้จริง (ทดสอบกับของจำลองก่อน),
-> ไม่งั้นเสียเที่ยว. ตั้งชื่อไฟล์/โฟลเดอร์ผูก คน–ครั้ง–arch–คลิป ให้ตรงกันทุกชุด.
+**D6 carrier-on-teeth scan** (if the layout is measured from CAD = carrier frame, not the dental frame):
+wear the carrier on the teeth then **scan so both the carrier's markers and the teeth are visible** in one frame → used for
+carrier→dental registration (P2-2). *If the layout is measured directly from a scan on the teeth = already in the dental frame → skip D6 (registration = identity).*
+*Pass criterion:* know the position of all 4+ markers/arch in both the carrier frame and the dental frame (≥3 shared/arch).
 
 ---
 
-## 10. สรุป "ตัวบล็อกจริง" ของแต่ละรูปแบบ (โค้ดเสร็จหมดแล้ว)
+## 7. D7 — Validation set (volunteers ≥10 people, for S7)
 
-| รูปแบบ | บล็อกด้วย |
+**Used for:** measuring the target spec **RMSE ≤ 0.5 mm, ≥30 fps**.
+**How to collect:** repeat **D1+D2+D3+D4** with **≥10 volunteers** (same protocol for everyone).
+For C-P3c: use the D4a clip to compare P1 (reference) vs P3 (markerless) on the same person.
+**Pass criterion:** ≥10 complete sets passing the D2/D4 quality criteria; enough ground-truth to compute RMSE.
+**PDPA:** obtain consent, store encrypted, plan to delete the raw data.
+
+---
+
+## 8. D8 — Device spec + format confirmation (not a "shoot" but must be obtained before closing out)
+
+- **the app's depth format:** confirm the exported fields — is depth in **meters**, invalid = NaN/0,
+  per-frame filenames (the code expects `depth_{frame:06d}.npy`, float32, one per frame), the units/axes of intrinsics
+  (checked automatically by `JawTrack/validate_capture.py`)
+- **devices:** iPhone model, IntraOral scanner model, real RGB/depth resolutions
+
+> The format the code currently expects (adjustable if the app differs): depth `.npy` float32 meters per frame, NaN/0 = invalid,
+> intrinsics.json (§2). If it differs → task P1#3 adjusts the loader to match.
+
+---
+
+## 9. Collection order in 1 session (efficient, no repeats)
+
+1. **D1** — confirm/set intrinsics (or shoot the checkerboard)
+2. **Attach markers** to upper+lower teeth (≥4/arch, buccal, spread out) → **dry them**
+3. **D2** — IntraOral scan of both arches with markers on → **check posterior texture before removing** (fail = rescan)
+4. **D3** — bite scan (occlusion)
+5. **D4a** — TrueDepth video with markers on (open-close/protrude/lateral ×3) → gives P1 + P3 + C-P3c
+6. **Remove the markers**
+7. **(P2 — possibly a different day after making the carrier)** wear the carrier → **D6** carrier-on-teeth scan → **D4b** video wearing the carrier
+8. Repeat 1–6 (and 7) with **≥10 volunteers** = **D7**
+9. In parallel: confirm **D8** (format/devices) with the app team + run `validate_capture.py` on the first clip
+
+> **Be sure before the clinic:** the app can actually record depth+RGB+intrinsics+timestamp together (test with a mock first),
+> or the trip is wasted. Name files/folders to link person–session–arch–clip consistently across every set.
+
+---
+
+## 10. Summary of each approach's "real blocker" (all code is done)
+
+| Approach | Blocked by |
 |---|---|
-| **P1** marker ฟัน | **D2 รีสแกนล่าง ≥3 marker (บังคับ)** + D4a + D1 (+D3 zero) |
-| **P2** carrier | **D5 ผลิต carrier** + D6 + D4b + D1 |
-| **P3** markerless | **D4a วิดีโอ TrueDepth** + D1 (mesh รูปทรงมีแล้ว, ไม่ต้องรีสแกนเพื่อ marker) |
+| **P1** tooth marker | **D2 lower rescan ≥3 markers (mandatory)** + D4a + D1 (+D3 zero) |
+| **P2** carrier | **D5 manufacture carrier** + D6 + D4b + D1 |
+| **P3** markerless | **D4a TrueDepth video** + D1 (mesh geometry already exists, no rescan for markers needed) |
 
-**จุดร่วมที่ปลดล็อกได้มากสุดด้วยการถ่ายครั้งเดียว:** **D4a (วิดีโอ marker บนฟัน) + รีสแกนล่าง** →
-เดิน P1 + P3 + วัดความแม่น C-P3c ได้พร้อมกัน. P2 ต้องรอ carrier ผลิตเสร็จ.
+**The single shoot that unlocks the most:** **D4a (marker-on-teeth video) + lower rescan** →
+runs P1 + P3 + the C-P3c accuracy measurement all at once. P2 must wait for the carrier to be made.

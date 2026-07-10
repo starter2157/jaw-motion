@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>iPad Jaw Motion Tracking — Architecture Specification</title>
+<title>JawMotion — Marker &amp; Markerless Jaw Motion Tracking — Architecture Specification</title>
 <style>
   :root {
     --bg: #0a0a0f;
@@ -40,46 +40,6 @@
     max-width: 1200px;
     margin: 0 auto;
     padding: 3rem 2rem 6rem;
-  }
-
-  /* Language Toggle */
-  .lang-toggle {
-    position: fixed;
-    top: 1.2rem;
-    right: 1.5rem;
-    z-index: 1000;
-    display: flex;
-    align-items: center;
-    gap: 0;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    overflow: hidden;
-    box-shadow: 0 4px 24px rgba(0,0,0,0.4);
-    user-select: none;
-  }
-
-  .lang-btn {
-    padding: 0.45rem 0.9rem;
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--text-muted);
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    font-family: inherit;
-  }
-
-  .lang-btn:hover {
-    color: var(--text-dim);
-    background: var(--surface-2);
-  }
-
-  .lang-btn.active {
-    color: var(--bg);
-    background: var(--accent);
   }
 
   /* Header */
@@ -524,994 +484,538 @@
 <body>
 <div class="page-container">
 
-  <!-- Language Toggle -->
-  <div class="lang-toggle">
-    <button class="lang-btn active" data-lang="en" onclick="setLang('en')">EN</button>
-    <button class="lang-btn" data-lang="th" onclick="setLang('th')">TH</button>
-  </div>
-
   <header class="page-header">
-    <div class="tag" data-i18n="header.tag">Project Specification</div>
-    <h1 data-i18n="header.title">iPad-Based Jaw Motion Tracking<br>for Digital Orthodontics</h1>
-    <p class="subtitle" data-i18n="header.subtitle">
-      Replace dedicated face scanners (Shining3D) with an iPad Pro M5 and custom software
-      to capture jaw motion at a fraction of the cost, while integrating with existing
-      intraoral scan and CT workflows.
+    <div class="tag">Architecture Specification</div>
+    <h1>JawMotion &mdash; Marker &amp; Markerless<br>Jaw Motion Tracking</h1>
+    <p class="subtitle">
+      6DOF jaw motion tracking for digital dentistry from an IntraOral scan plus an
+      iPhone TrueDepth video &mdash; producing a JawMotion visualization (like Modjaw / MetiSmile)
+      with far more accessible hardware. Three approaches, one marker-agnostic pipeline.
     </p>
     <div class="meta">
-      <span data-i18n="header.meta1">Architecture v1.0</span>
-      <span data-i18n="header.meta2">May 2026</span>
-      <span data-i18n="header.meta3">Target: iPad Pro 13-inch (M5, 2025)</span>
+      <span>Project CP-2026-A4</span>
+      <span>Team 4</span>
+      <span>repo: jaw-motion &middot; 80 tests passing</span>
     </div>
   </header>
 
-  <!-- SECTION 1: WORKFLOWS -->
+  <!-- SECTION 1: CONCEPT -->
   <section class="section">
-    <div class="section-label" data-i18n="s1.label">Section 1</div>
-    <h2 data-i18n="s1.title">Current vs. Proposed Workflow</h2>
-    <p class="section-desc" data-i18n="s1.desc">
-      The existing clinical pipeline uses three separate scanning devices. Our proposal replaces
-      the dedicated face scanner with an iPad, keeping the intraoral scanner and CT scan unchanged.
+    <div class="section-label">Section 1</div>
+    <h2>Reference System vs. Proposed System</h2>
+    <p class="section-desc">
+      Clinical jaw-motion tracking today relies on a dedicated optical rig. This project delivers a
+      comparable result from an iPhone TrueDepth video plus the IntraOral scan the clinic already has,
+      using the scan's absolute scale to eliminate scale ambiguity.
     </p>
 
     <div class="workflow-compare">
       <div class="workflow-card current">
-        <div class="card-tag" data-i18n="s1.current.tag">Current Workflow</div>
-        <h3 data-i18n="s1.current.title">Three-Device Pipeline</h3>
-        <div class="cost-line" data-i18n="s1.current.cost">Shining3D scanner: ~$5,000-$15,000+</div>
+        <div class="card-tag">Reference System</div>
+        <h3>Dedicated Optical Tracker</h3>
+        <div class="cost-line">Modjaw / MetiSmile: specialized stereo/IR rig, high cost</div>
         <ol class="workflow-steps">
           <li>
-            <strong data-i18n="s1.current.step1.title">Intraoral Scan</strong>
-            <span data-i18n="s1.current.step1.desc">High-precision teeth model (STL) via iTero, TRIOS, or Medit scanner</span>
+            <strong>Intraoral Scan</strong>
+            <span>High-precision teeth model (PLY/STL) via an intraoral scanner</span>
           </li>
           <li>
-            <strong data-i18n="s1.current.step2.title">Face Scan + Jaw Motion (Shining3D)</strong>
-            <span data-i18n="s1.current.step2.desc">Cheek retractor exposes teeth. Markers on teeth. Shining3D captures face geometry + tracks markers during jaw movements to record motion data</span>
+            <strong>Dedicated Jaw-Motion Capture</strong>
+            <span>A specialized stereo/infrared camera rig tracks a facebow/clutch during jaw movement</span>
           </li>
           <li>
-            <strong data-i18n="s1.current.step3.title">CT / CBCT Scan</strong>
-            <span data-i18n="s1.current.step3.desc">Skull and jaw bone data (DICOM). Provides condyle positions and bone morphology</span>
+            <strong>Sub-0.1mm Accuracy</strong>
+            <span>Purpose-built optics achieve very high precision at a correspondingly high price</span>
           </li>
           <li>
-            <strong data-i18n="s1.current.step4.title">Registration and Merge</strong>
-            <span data-i18n="s1.current.step4.desc">Align all three datasets via shared markers on teeth. Teeth (intraoral) registered to face (Shining3D) registered to bone (CT). Combined into single digital patient model</span>
-          </li>
-          <li>
-            <strong data-i18n="s1.current.step5.title">Treatment Planning</strong>
-            <span data-i18n="s1.current.step5.desc">Jaw motion data exported to virtual articulator (Exocad / 3Shape). Simulate occlusion, design restorations</span>
+            <strong>Proprietary Software</strong>
+            <span>Motion feeds the vendor's articulator / planning software</span>
           </li>
         </ol>
       </div>
 
       <div class="workflow-card proposed">
-        <div class="card-tag" data-i18n="s1.proposed.tag">Proposed Workflow</div>
-        <h3 data-i18n="s1.proposed.title">iPad Replaces Face Scanner</h3>
-        <div class="cost-line" data-i18n="s1.proposed.cost">iPad Pro M5: ~$1,100-$1,600</div>
+        <div class="card-tag">Proposed System</div>
+        <h3>iPhone TrueDepth + IntraOral Scan</h3>
+        <div class="cost-line">iPhone with TrueDepth + the existing IntraOral scan</div>
         <ol class="workflow-steps">
           <li>
-            <strong data-i18n="s1.proposed.step1.title">Intraoral Scan</strong>
-            <span data-i18n="s1.proposed.step1.desc">Same as current workflow, unchanged. High-precision teeth model (STL)</span>
+            <strong>Intraoral Scan = Ground Truth</strong>
+            <span>Provides 3D marker positions in the dental frame AND absolute scale (no scale ambiguity)</span>
           </li>
           <li>
-            <strong data-i18n="s1.proposed.step2.title">Face Scan + Jaw Motion (iPad Pro M5)</strong>
-            <span data-i18n="s1.proposed.step2.desc">Same retractor + markers on teeth. iPad rear camera detects markers via Vision framework. solvePnP computes 6DoF jaw pose per frame. LiDAR captures coarse face mesh. Custom app records at 60fps</span>
+            <strong>iPhone TrueDepth Video</strong>
+            <span>A Swift capture app records RGB + depth (meters) + intrinsics + timestamps per frame</span>
           </li>
           <li>
-            <strong data-i18n="s1.proposed.step3.title">CT / CBCT Scan</strong>
-            <span data-i18n="s1.proposed.step3.desc">Same as current workflow, unchanged. Skull and jaw bone (DICOM)</span>
+            <strong>Python Pipeline (one command)</strong>
+            <span>Marker-agnostic 3D core computes the lower jaw's 6DOF relative to the upper, per frame</span>
           </li>
           <li>
-            <strong data-i18n="s1.proposed.step4.title">Registration and Merge (In-App)</strong>
-            <span data-i18n="s1.proposed.step4.desc">Same marker-based rigid body alignment. Computed on-device using Accelerate framework. Results previewed in real-time via RealityKit</span>
-          </li>
-          <li>
-            <strong data-i18n="s1.proposed.step5.title">Export to Dental CAD</strong>
-            <span data-i18n="s1.proposed.step5.desc">Jaw motion data in XML format compatible with Exocad Jaw Motion Import module. Registered STL + face mesh exported</span>
+            <strong>JawMotion Visualization</strong>
+            <span>3D animation of the jaw motion (Open3D), interactive or headless render</span>
           </li>
         </ol>
       </div>
     </div>
 
     <div class="callout">
-      <div class="callout-title" data-i18n="s1.callout.title">Key Insight</div>
-      <p data-i18n="s1.callout.text">
-        The iPad does NOT need to capture teeth geometry. The intraoral scanner does that with
-        far higher precision. The iPad only needs to <strong>see the markers</strong> on the teeth,
-        <strong>track their position</strong> over time, and <strong>register</strong> them to the
-        intraoral scan. This is a computer vision marker-tracking problem, not a 3D scanning problem.
+      <div class="callout-title">Key Principle</div>
+      <p>
+        The iPhone does NOT capture teeth geometry &mdash; the IntraOral scan does that, with absolute scale.
+        The video only needs to <strong>track the reference</strong> (markers, a carrier, or the tooth shape
+        itself) frame to frame and register it to the scan. The lower jaw is the moving part, so it needs
+        <strong>&ge;3 reference points per arch</strong> for the SVD.
       </p>
     </div>
   </section>
 
-  <!-- SECTION 2: HARDWARE -->
+  <!-- SECTION 2: THREE APPROACHES -->
   <section class="section">
-    <div class="section-label" data-i18n="s2.label">Section 2</div>
-    <h2 data-i18n="s2.title">iPad Pro M5 Hardware Inventory</h2>
-    <p class="section-desc" data-i18n="s2.desc">
-      Every sensor and capability on the device, mapped to its role in the jaw tracking system.
+    <div class="section-label">Section 2</div>
+    <h2>Three Approaches</h2>
+    <p class="section-desc">
+      Built as three variants so their accuracy and convenience can be compared directly. All share one
+      marker-agnostic 3D core and reach the "real-data wall" together (a real TrueDepth video).
     </p>
 
     <div class="hw-grid">
       <div class="hw-card">
-        <div class="hw-icon" style="background: rgba(108,140,255,0.12); color: var(--accent);">R</div>
-        <h4 data-i18n="s2.rear.title">Rear Wide Camera</h4>
-        <div class="hw-spec">12MP f/1.8 PDAF 4K@60fps 1080p@240fps</div>
-        <div class="hw-role" data-i18n="s2.rear.role">
-          <strong>Primary marker tracker.</strong>
-          Faces the patient. Detects markers on teeth via Vision framework.
-          At 30-40cm: ~0.1mm per pixel. Sub-pixel detection gives ~0.03-0.05mm 2D precision.
-          240fps slow-motion available for high-speed capture.
+        <div class="hw-icon" style="background: rgba(108,140,255,0.12); color: var(--accent);">1</div>
+        <h4>Marker on the Teeth</h4>
+        <div class="hw-spec">detect &rarr; back-project (depth) &rarr; SVD 6DOF</div>
+        <div class="hw-role">
+          <strong>Status: detectors complete.</strong>
+          Fiducial markers bonded to the teeth are extracted from the scan, detected in the video,
+          back-projected to 3D via TrueDepth, then solved with SVD. Real data: upper 4/4, lower 2/2
+          (lower texture degraded &rarr; awaiting rescan).
         </div>
       </div>
 
       <div class="hw-card">
-        <div class="hw-icon" style="background: rgba(34,211,238,0.12); color: var(--cyan);">L</div>
-        <h4 data-i18n="s2.lidar.title">LiDAR Scanner</h4>
-        <div class="hw-spec">ToF dToF 576-point VCSEL array rear-facing</div>
-        <div class="hw-role" data-i18n="s2.lidar.role">
-          <strong>Face mesh capture.</strong>
-          Captures coarse 3D face geometry during setup phase.
-          Accuracy: ~1mm at 1-1.5m (90% of points under 1mm). Not used for precision marker tracking.
-          Enhances ARKit world tracking.
+        <div class="hw-icon" style="background: rgba(34,211,238,0.12); color: var(--cyan);">2</div>
+        <h4>Marker on a Carrier</h4>
+        <div class="hw-spec">RGB-only PnP &rarr; carrier &rarr; dental</div>
+        <div class="hw-role">
+          <strong>Status: pose + registration + spec complete.</strong>
+          ArUco / dome markers on a removable, non-coplanar carrier give an unambiguous RGB PnP pose
+          without depth, then register carrier&rarr;dental. Supports edentulous patients; markers stay
+          outside the mouth where the camera sees them fully.
         </div>
       </div>
 
       <div class="hw-card">
-        <div class="hw-icon" style="background: rgba(167,139,250,0.12); color: var(--purple);">M</div>
-        <h4 data-i18n="s2.chip.title">M5 Chip</h4>
-        <div class="hw-spec">9-10 core CPU 10-core GPU 16-core Neural Engine 12-16GB RAM</div>
-        <div class="hw-role" data-i18n="s2.chip.role">
-          <strong>Processing powerhouse.</strong>
-          Neural Engine runs Vision marker detection (~2-3ms/frame).
-          CPU handles PnP solver + Kalman filter (~1ms/frame).
-          GPU renders RealityKit 3D scene.
-          Total pipeline: ~3-4ms of 16.6ms frame budget.
-        </div>
-      </div>
-
-      <div class="hw-card">
-        <div class="hw-icon" style="background: rgba(74,222,128,0.12); color: var(--green);">I</div>
-        <h4 data-i18n="s2.imu.title">IMU Sensors</h4>
-        <div class="hw-spec">3-axis gyro + accelerometer + barometer</div>
-        <div class="hw-role" data-i18n="s2.imu.role">
-          <strong>Visual-Inertial Odometry (VIO).</strong>
-          Fused with camera data by ARKit to track device position in 3D space.
-          Disambiguates iPad movement vs jaw movement automatically.
-          Critical for stable world-space coordinate system.
-        </div>
-      </div>
-
-      <div class="hw-card">
-        <div class="hw-icon" style="background: rgba(251,191,36,0.12); color: var(--yellow);">T</div>
-        <h4 data-i18n="s2.truedepth.title">TrueDepth Camera (Front)</h4>
-        <div class="hw-spec">12MP f/2.0 structured light Face ID</div>
-        <div class="hw-role" data-i18n="s2.truedepth.role">
-          <strong>Not used for patient tracking</strong> (faces the operator, not the patient).
-          Could enable operator face-based UI controls or preview modes.
-          ARKit face tracking available for future features.
-        </div>
-      </div>
-
-      <div class="hw-card">
-        <div class="hw-icon" style="background: rgba(248,113,113,0.12); color: var(--red);">S</div>
-        <h4 data-i18n="s2.storage.title">Storage and I/O</h4>
-        <div class="hw-spec">Up to 2TB ProRes USB-C Bluetooth 6.0 Wi-Fi 7</div>
-        <div class="hw-role" data-i18n="s2.storage.role">
-          <strong>Session recording and export.</strong>
-          ProRes recording for archival-quality video.
-          USB-C for direct file transfer to clinic workstation.
-          Wi-Fi 7 for wireless export to CAD software.
+        <div class="hw-icon" style="background: rgba(74,222,128,0.12); color: var(--green);">3</div>
+        <h4>Markerless (Depth-ICP)</h4>
+        <div class="hw-spec">depth &rarr; cloud &rarr; ICP onto arch mesh</div>
+        <div class="hw-role">
+          <strong>Status: core + depth&rarr;cloud + wiring complete.</strong>
+          Uses the tooth geometry itself: each arch mesh is a rigid template registered to the per-frame
+          TrueDepth point cloud with trimmed ICP. Texture-independent, so it sidesteps the lower-scan issue.
         </div>
       </div>
     </div>
   </section>
 
-  <!-- SECTION 3: ARCHITECTURE -->
+  <!-- SECTION 3: CORE PIPELINE -->
   <section class="section">
-    <div class="section-label" data-i18n="s3.label">Section 3</div>
-    <h2 data-i18n="s3.title">Software Architecture Layer Stack</h2>
-    <p class="section-desc" data-i18n="s3.desc">
-      Five layers from hardware capture to user interface. Each layer has a single responsibility.
-      All frameworks are native Apple. Zero third-party dependencies.
-    </p>
-
-    <div class="arch-stack">
-      <div class="arch-layer">
-        <div class="layer-name">
-          <span class="dot" style="background: var(--purple);"></span>
-          <span data-i18n="s3.layer1.name">Presentation Layer &mdash; SwiftUI + RealityKit</span>
-        </div>
-        <div class="layer-modules">
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer1.mod1.name">Live Camera Preview</div>
-            <div class="mod-tech">ARSCNView / RealityView</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer1.mod2.name">Marker Overlay</div>
-            <div class="mod-tech">SceneKit nodes on detected markers</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer1.mod3.name">3D Teeth Renderer</div>
-            <div class="mod-tech">RealityKit ModelEntity from STL</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer1.mod4.name">Motion Replay</div>
-            <div class="mod-tech">Timeline scrubber + condylar path viz</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer1.mod5.name">Export Controls</div>
-            <div class="mod-tech">Share sheet / USB / wireless</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="arch-layer">
-        <div class="layer-name">
-          <span class="dot" style="background: var(--accent);"></span>
-          <span data-i18n="s3.layer2.name">Coordination Layer &mdash; SessionManager (Swift Actor)</span>
-        </div>
-        <div class="layer-modules">
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer2.mod1.name">State Machine</div>
-            <div class="mod-tech">Setup &rarr; Calibrate &rarr; Capture &rarr; Review</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer2.mod2.name">Pipeline Orchestrator</div>
-            <div class="mod-tech">Async data flow between layers</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer2.mod3.name">Error Recovery</div>
-            <div class="mod-tech">Marker lost / tracking degraded handling</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="arch-layer">
-        <div class="layer-name">
-          <span class="dot" style="background: var(--green);"></span>
-          <span data-i18n="s3.layer3.name">Processing Layer &mdash; Core Algorithms</span>
-        </div>
-        <div class="layer-modules">
-          <div class="layer-module">
-            <div class="mod-name">MarkerDetector</div>
-            <div class="mod-tech">Vision VNDetectBarcodesRequest</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name">PnPSolver</div>
-            <div class="mod-tech">Accelerate LAPACK sgesvd_</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name">KalmanFilter</div>
-            <div class="mod-tech">6DoF pose smoothing + outlier rejection</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name">RegistrationEngine</div>
-            <div class="mod-tech">Horn's method / SVD rigid body align</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name">CondylarPathComputer</div>
-            <div class="mod-tech">Rigid body kinematics from CT + pose</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name">MotionRecorder</div>
-            <div class="mod-tech">TimeSeries&lt;JawPose&gt; accumulator</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="arch-layer">
-        <div class="layer-name">
-          <span class="dot" style="background: var(--cyan);"></span>
-          <span data-i18n="s3.layer4.name">Capture Layer &mdash; ARKit</span>
-        </div>
-        <div class="layer-modules">
-          <div class="layer-module">
-            <div class="mod-name">ARWorldTrackingConfiguration</div>
-            <div class="mod-tech" data-i18n="s3.layer4.mod1.tech">Rear camera + LiDAR + VIO fusion</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name">Camera Intrinsics</div>
-            <div class="mod-tech" data-i18n="s3.layer4.mod2.tech">Auto-provided fx, fy, cx, cy per frame</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name">Depth Map</div>
-            <div class="mod-tech" data-i18n="s3.layer4.mod3.tech">LiDAR sceneDepth for face mesh</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name">Device Pose</div>
-            <div class="mod-tech" data-i18n="s3.layer4.mod4.tech">6DoF camera-to-world transform</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="arch-layer">
-        <div class="layer-name">
-          <span class="dot" style="background: var(--yellow);"></span>
-          <span data-i18n="s3.layer5.name">Data Layer &mdash; Import / Export / Persistence</span>
-        </div>
-        <div class="layer-modules">
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer5.mod1.name">Mesh Import</div>
-            <div class="mod-tech">ModelIO &mdash; STL, PLY, OBJ</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer5.mod2.name">DICOM Import</div>
-            <div class="mod-tech" data-i18n="s3.layer5.mod2.tech">CT bone data (optional)</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer5.mod3.name">Session Storage</div>
-            <div class="mod-tech">SwiftData / flat JSON</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer5.mod4.name">Jaw Motion Export</div>
-            <div class="mod-tech" data-i18n="s3.layer5.mod4.tech">XML for Exocad / 3Shape import</div>
-          </div>
-          <div class="layer-module">
-            <div class="mod-name" data-i18n="s3.layer5.mod5.name">Video Export</div>
-            <div class="mod-tech" data-i18n="s3.layer5.mod5.tech">ProRes / H.264 session recording</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- SECTION 4: PIPELINE -->
-  <section class="section">
-    <div class="section-label" data-i18n="s4.label">Section 4</div>
-    <h2 data-i18n="s4.title">Per-Frame Processing Pipeline</h2>
-    <p class="section-desc" data-i18n="s4.desc">
-      Every frame at 60fps passes through this seven-stage pipeline.
-      Total processing: ~3-4ms of the 16.6ms budget. The M5 has massive headroom.
+    <div class="section-label">Section 3</div>
+    <h2>Marker-Agnostic 3D Core Pipeline</h2>
+    <p class="section-desc">
+      The shared per-frame path from detection to visualization.
+      Jaw motion is <code>T_jaw(t) = inv(T_cam&larr;upper) &middot; T_cam&larr;lower</code>.
     </p>
 
     <div class="pipeline">
       <div class="pipe-step">
         <div class="pipe-num">1</div>
         <div class="pipe-content">
-          <h4 data-i18n="s4.pipe1.title">Marker Detection</h4>
-          <div class="pipe-detail" data-i18n="s4.pipe1.detail">Vision framework runs VNDetectBarcodesRequest on each camera frame. Detects QR codes on the rigid jig attached to lower teeth. Returns 4 corner points per marker in pixel coordinates.</div>
-          <span class="pipe-timing">~2-3ms Neural Engine</span>
-          <div class="pipe-output">&rarr; [Point2D] corner coordinates per marker</div>
+          <h4>Extract Markers from the Scan</h4>
+          <div class="pipe-detail">Find 3D reference positions in the dental frame from the textured PLY: colour ring clustering, geometric relief, render-to-2D panorama, ensemble fusion, or sphere-fit for printed domes.</div>
+          <span class="pipe-timing">offline, once per scan</span>
+          <div class="pipe-output">&rarr; dental_markers.json (labels in dental frame)</div>
         </div>
       </div>
-
       <div class="pipe-step">
         <div class="pipe-num">2</div>
         <div class="pipe-content">
-          <h4 data-i18n="s4.pipe2.title">Undistort and Normalize</h4>
-          <div class="pipe-detail" data-i18n="s4.pipe2.detail">Apply camera intrinsics (focal length, principal point) provided automatically by ARFrame.camera. Convert pixel coordinates to normalized image coordinates.</div>
-          <span class="pipe-timing">~0.1ms CPU</span>
-          <div class="pipe-output">&rarr; [Point2D] normalized coordinates</div>
+          <h4>Detect in the Video</h4>
+          <div class="pipe-detail">Per RGB frame, detect the reference (HSV / dark ring / ArUco). Approach 3 skips this and works directly on the depth cloud.</div>
+          <span class="pipe-timing">per frame</span>
+          <div class="pipe-output">&rarr; 2D detections per marker id</div>
         </div>
       </div>
-
       <div class="pipe-step">
         <div class="pipe-num">3</div>
         <div class="pipe-content">
-          <h4 data-i18n="s4.pipe3.title">solvePnP &mdash; 6DoF Pose Estimation</h4>
-          <div class="pipe-detail" data-i18n="s4.pipe3.detail">Given the known physical geometry of the marker jig (3D points) and their 2D projections, compute the jig's full pose (rotation + translation) relative to the camera. Uses DLT homography, SVD decomposition, and polar decomposition via Accelerate/LAPACK in pure Swift.</div>
-          <span class="pipe-timing">~0.5ms CPU (Accelerate)</span>
-          <div class="pipe-output">&rarr; (Rotation: simd_quatf, Translation: simd_float3) in camera space</div>
+          <h4>Localize / Pose</h4>
+          <div class="pipe-detail">marker_localizer back-projects 2D&rarr;3D with TrueDepth + intrinsics (approach 1); carrier_pose solves RGB-only PnP (approach 2); markerless_icp registers the arch template (approach 3).</div>
+          <span class="pipe-timing">per frame</span>
+          <div class="pipe-output">&rarr; 3D points / 6DOF pose in camera frame</div>
         </div>
       </div>
-
       <div class="pipe-step">
         <div class="pipe-num">4</div>
         <div class="pipe-content">
-          <h4 data-i18n="s4.pipe4.title">Transform to World Space</h4>
-          <div class="pipe-detail" data-i18n="s4.pipe4.detail">Multiply the camera-space marker pose by ARKit's camera-to-world transform (from Visual-Inertial Odometry). Produces a stable world-space pose even if the operator's hand moves.</div>
-          <span class="pipe-timing">~0.1ms CPU</span>
-          <div class="pipe-output">&rarr; JawPose(position, orientation, timestamp) in world coords</div>
+          <h4>Scale Verify + SVD 6DOF</h4>
+          <div class="pipe-detail">scale_verify checks inter-marker distances to &plusmn;0.1 mm against the scan; jaw_tracker solves the rigid transform per frame (SVD), auto-labelling arches by geometry.</div>
+          <span class="pipe-timing">per frame</span>
+          <div class="pipe-output">&rarr; JawFrame(T_upper, T_lower)</div>
         </div>
       </div>
-
       <div class="pipe-step">
         <div class="pipe-num">5</div>
         <div class="pipe-content">
-          <h4 data-i18n="s4.pipe5.title">Kalman Filter + Smoothing</h4>
-          <div class="pipe-detail" data-i18n="s4.pipe5.detail">Reduce measurement noise and reject outlier frames. SLERP interpolation for rotation smoothing (5-frame rolling average). Reject poses where reprojection error exceeds threshold.</div>
-          <span class="pipe-timing">~0.1ms CPU</span>
-          <div class="pipe-output">&rarr; Smoothed JawPose</div>
+          <h4>Registration</h4>
+          <div class="pipe-detail">Align into the dental coordinate frame (and, for approach 2, re-express jaw motion via carrier&rarr;dental). Bite scan sets the Zero Jaw Position.</div>
+          <span class="pipe-timing">per session</span>
+          <div class="pipe-output">&rarr; jaw motion in the dental frame</div>
         </div>
       </div>
-
       <div class="pipe-step">
         <div class="pipe-num">6</div>
         <div class="pipe-content">
-          <h4 data-i18n="s4.pipe6.title">Apply Registration Transform</h4>
-          <div class="pipe-detail" data-i18n="s4.pipe6.detail">Multiply smoothed JawPose by the pre-computed registration matrix (marker jig to intraoral scan coordinate system). Maps the tracked marker position to the precise teeth model position.</div>
-          <span class="pipe-timing">~0.1ms CPU</span>
-          <div class="pipe-output">&rarr; Teeth model transform (4x4 matrix)</div>
-        </div>
-      </div>
-
-      <div class="pipe-step">
-        <div class="pipe-num">7</div>
-        <div class="pipe-content">
-          <h4 data-i18n="s4.pipe7.title">Render + Record</h4>
-          <div class="pipe-detail" data-i18n="s4.pipe7.detail">Update the RealityKit scene: move teeth model entity to new position. Append JawPose to the motion recording log. Update condylar path visualization if CT data is available.</div>
-          <span class="pipe-timing">GPU handles rendering</span>
-          <div class="pipe-output">&rarr; Visual frame + motion log entry</div>
+          <h4>Visualize + Export</h4>
+          <div class="pipe-detail">visualize_jaw plays the motion in Open3D (interactive or headless render). Export a 4&times;4 transform per frame.</div>
+          <span class="pipe-timing">per session</span>
+          <div class="pipe-output">&rarr; jaw_motion.json + JawMotion animation</div>
         </div>
       </div>
     </div>
 
     <div class="callout">
-      <div class="callout-title" data-i18n="s4.callout.title">Performance Budget</div>
-      <p data-i18n="s4.callout.text">
-        At 60fps, each frame has a 16.6ms budget. The CPU pipeline consumes ~3-4ms total,
-        leaving 12+ ms of headroom. The system could support additional processing such as
-        real-time face mesh refinement or multi-marker fusion without dropping frames.
+      <div class="callout-title">One Command</div>
+      <p>
+        <code>run_pipeline.py</code> orchestrates the whole path. Stages with no input are skipped with a notice;
+        <code>--track-mode markerless</code> switches approach 3. 80 synthetic ground-truth tests cover all three
+        approaches (<code>cd JawTrack &amp;&amp; python -m pytest tests/ -q</code>).
       </p>
     </div>
   </section>
 
-  <!-- SECTION 5: FRAMEWORKS -->
+  <!-- SECTION 4: DETECTION ROUTES -->
   <section class="section">
-    <div class="section-label" data-i18n="s5.label">Section 5</div>
-    <h2 data-i18n="s5.title">Apple Framework Map</h2>
-    <p class="section-desc" data-i18n="s5.desc">
-      Zero third-party dependencies. Every component uses native Apple frameworks for
-      optimal performance, smaller binary, and App Store compatibility.
+    <div class="section-label">Section 4</div>
+    <h2>Marker Detection Routes (Approach 1)</h2>
+    <p class="section-desc">
+      Every method sits behind a flag and is kept for comparison &mdash; nothing is deleted.
+      Real 2026-06-10 data: the markers are flat dark rings, so colour/texture routes win; pure-geometry
+      routes revive once markers become 3D-printed domes.
     </p>
 
     <table class="fw-table">
       <thead>
         <tr>
-          <th data-i18n="s5.th1">Framework</th>
-          <th data-i18n="s5.th2">Task</th>
-          <th data-i18n="s5.th3">Why This</th>
+          <th>Route</th>
+          <th>Method</th>
+          <th>Real-data result</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td class="fw-name">ARKit</td>
-          <td class="fw-task" data-i18n="s5.arkit.task">Camera feed, LiDAR depth, device pose, camera intrinsics</td>
-          <td class="fw-why" data-i18n="s5.arkit.why">Single session provides all sensor data fused with VIO. Auto-calibrated intrinsics eliminate manual camera calibration</td>
+          <td class="fw-name">M1</td>
+          <td class="fw-task">Colour ring clustering (vertex colour)</td>
+          <td class="fw-why">Upper 4/4, Lower 2/4 (lower texture is mosaic noise)</td>
         </tr>
         <tr>
-          <td class="fw-name">Vision</td>
-          <td class="fw-task" data-i18n="s5.vision.task">QR / barcode marker detection</td>
-          <td class="fw-why" data-i18n="s5.vision.why">Runs on Neural Engine (~2ms). VNDetectBarcodesRequest provides corner coordinates directly. Also supports custom CoreML models for dot markers</td>
+          <td class="fw-name">A0&ndash;A2</td>
+          <td class="fw-task">Relief / band-pass (DoG) / curvature-rim geometry</td>
+          <td class="fw-why">Over-trigger on tooth cusps, 0 matched &mdash; dead for flat markers</td>
         </tr>
         <tr>
-          <td class="fw-name">Accelerate</td>
-          <td class="fw-task" data-i18n="s5.accelerate.task">PnP solver, SVD, matrix operations</td>
-          <td class="fw-why" data-i18n="s5.accelerate.why">LAPACK sgesvd_ for homography decomposition. Hardware-accelerated linear algebra. Proven in pure Swift PnP implementations</td>
+          <td class="fw-name">B1</td>
+          <td class="fw-task">Render-to-2D panorama + ring detect (best single)</td>
+          <td class="fw-why">Upper 4/4 (&Delta;&le;0.62mm), Lower 2/2, FP=0</td>
         </tr>
         <tr>
-          <td class="fw-name">simd</td>
-          <td class="fw-task" data-i18n="s5.simd.task">Vector/matrix math, quaternions</td>
-          <td class="fw-why" data-i18n="s5.simd.why">Built into Swift standard library. SIMD-optimized float4x4, quatf. Zero-cost abstractions for 3D math</td>
+          <td class="fw-name">C1</td>
+          <td class="fw-task">Multi-cue fusion (colour &times; render2d) &mdash; default</td>
+          <td class="fw-why">Upper 4/4 conf=1.0, Lower 2/2 conf=1.0 (2 independent cues)</td>
         </tr>
         <tr>
-          <td class="fw-name">RealityKit</td>
-          <td class="fw-task" data-i18n="s5.realitykit.task">3D rendering, teeth model display, AR overlay</td>
-          <td class="fw-why" data-i18n="s5.realitykit.why">GPU-optimized renderer. Native STL/USDZ loading via ModelIO. Integrates with ARKit anchors for automatic AR alignment</td>
-        </tr>
-        <tr>
-          <td class="fw-name">ModelIO</td>
-          <td class="fw-task" data-i18n="s5.modelio.task">Import/export 3D meshes (STL, PLY, OBJ)</td>
-          <td class="fw-why" data-i18n="s5.modelio.why">Handles intraoral scan (STL) import and registered model export. Supports mesh manipulation and format conversion</td>
-        </tr>
-        <tr>
-          <td class="fw-name">SwiftUI</td>
-          <td class="fw-task" data-i18n="s5.swiftui.task">User interface</td>
-          <td class="fw-why" data-i18n="s5.swiftui.why">Standard iPad UI framework. Integrates with RealityView for AR content. Adaptive layouts for 11-inch and 13-inch iPad Pro</td>
-        </tr>
-        <tr>
-          <td class="fw-name">SwiftData</td>
-          <td class="fw-task" data-i18n="s5.swiftdata.task">Patient records, session storage</td>
-          <td class="fw-why" data-i18n="s5.swiftdata.why">Native persistence layer. Stores patient info, calibration data, motion recordings. iCloud sync possible</td>
+          <td class="fw-name">SPH</td>
+          <td class="fw-task">Sphere-fit for 3D-printed domes, ID by radius</td>
+          <td class="fw-why">Synthetic-tested; awaiting real domes &mdash; texture-independent</td>
         </tr>
       </tbody>
     </table>
+
+    <div class="callout">
+      <div class="callout-title">Lower-Arch Limitation</div>
+      <p>
+        The lower scan truly holds only 2 clear markers (a 3rd is marginal); the posterior molars have no ring.
+        This is a <strong>data limitation, not an algorithm one</strong> &mdash; approach 1 needs a lower rescan
+        (&ge;3 markers), while approach 3 works around it by reading geometry.
+      </p>
+    </div>
   </section>
 
-  <!-- SECTION 6: APP MODES -->
+  <!-- SECTION 5: MODULE STACK -->
   <section class="section">
-    <div class="section-label" data-i18n="s6.label">Section 6</div>
-    <h2 data-i18n="s6.title">Application State Machine</h2>
-    <p class="section-desc" data-i18n="s6.desc">
-      Four sequential modes. Each mode completes before the next becomes available.
+    <div class="section-label">Section 5</div>
+    <h2>Software Module Stack</h2>
+    <p class="section-desc">
+      A Python 3D core (conda env "dent": OpenCV, Open3D, trimesh, scipy, scikit-image, manifold3d),
+      an iOS Swift capture app, and offline design tooling.
     </p>
 
-    <div class="state-flow">
-      <div class="state-card">
-        <div class="state-num" data-i18n="s6.mode1.num">Mode 1</div>
-        <h4 data-i18n="s6.mode1.title">Setup</h4>
-        <ul>
-          <li data-i18n="s6.mode1.li1">Import intraoral scan (STL)</li>
-          <li data-i18n="s6.mode1.li2">Import CT data (DICOM, optional)</li>
-          <li data-i18n="s6.mode1.li3">Enter patient information</li>
-          <li data-i18n="s6.mode1.li4">Select marker jig configuration</li>
-          <li data-i18n="s6.mode1.li5">Verify imported mesh quality</li>
-        </ul>
+    <div class="arch-stack">
+      <div class="arch-layer">
+        <div class="layer-name">
+          <span class="dot" style="background: var(--purple);"></span>
+          <span>Orchestration &amp; Visualization</span>
+        </div>
+        <div class="layer-modules">
+          <div class="layer-module"><div class="mod-name">run_pipeline.py</div><div class="mod-tech">single-command marker / markerless</div></div>
+          <div class="layer-module"><div class="mod-name">visualize_jaw.py</div><div class="mod-tech">Open3D player + headless render</div></div>
+          <div class="layer-module"><div class="mod-name">validate_capture.py</div><div class="mod-tech">gate iPhone sessions before the pipeline</div></div>
+        </div>
       </div>
 
-      <div class="state-card">
-        <div class="state-num" data-i18n="s6.mode2.num">Mode 2</div>
-        <h4 data-i18n="s6.mode2.title">Calibrate</h4>
-        <ul>
-          <li data-i18n="s6.mode2.li1">Place marker jig on lower teeth</li>
-          <li data-i18n="s6.mode2.li2">Insert cheek retractor</li>
-          <li data-i18n="s6.mode2.li3">iPad detects markers + teeth</li>
-          <li data-i18n="s6.mode2.li4">User confirms alignment on screen</li>
-          <li data-i18n="s6.mode2.li5">Compute registration matrix</li>
-        </ul>
+      <div class="arch-layer">
+        <div class="layer-name">
+          <span class="dot" style="background: var(--green);"></span>
+          <span>Marker-Agnostic 3D Core</span>
+        </div>
+        <div class="layer-modules">
+          <div class="layer-module"><div class="mod-name">marker_localizer.py</div><div class="mod-tech">back-project 2D&rarr;3D via TrueDepth</div></div>
+          <div class="layer-module"><div class="mod-name">scale_verify.py</div><div class="mod-tech">inter-marker distance &plusmn;0.1 mm</div></div>
+          <div class="layer-module"><div class="mod-name">jaw_tracker.py</div><div class="mod-tech">SVD 6DOF + auto-label by geometry</div></div>
+          <div class="layer-module"><div class="mod-name">registration.py</div><div class="mod-tech">align to the dental frame</div></div>
+        </div>
       </div>
 
-      <div class="state-card">
-        <div class="state-num" data-i18n="s6.mode3.num">Mode 3</div>
-        <h4 data-i18n="s6.mode3.title">Capture</h4>
-        <ul>
-          <li data-i18n="s6.mode3.li1">Real-time 60fps marker tracking</li>
-          <li data-i18n="s6.mode3.li2">Patient performs jaw movements</li>
-          <li data-i18n="s6.mode3.li3">Live preview: teeth follow jaw</li>
-          <li data-i18n="s6.mode3.li4">Records complete motion track</li>
-          <li data-i18n="s6.mode3.li5">Optional: LiDAR face mesh snapshot</li>
-        </ul>
+      <div class="arch-layer">
+        <div class="layer-name">
+          <span class="dot" style="background: var(--accent);"></span>
+          <span>Approach-Specific Modules</span>
+        </div>
+        <div class="layer-modules">
+          <div class="layer-module"><div class="mod-name">extract_markers_*.py</div><div class="mod-tech">[P1] colour / relief / render2d / fusion / sphere</div></div>
+          <div class="layer-module"><div class="mod-name">marker_detector[_aruco].py</div><div class="mod-tech">[P1/P2] HSV / ArUco frame detection</div></div>
+          <div class="layer-module"><div class="mod-name">carrier_pose.py + carrier_registration.py</div><div class="mod-tech">[P2] RGB PnP &rarr; carrier&rarr;dental</div></div>
+          <div class="layer-module"><div class="mod-name">markerless_icp.py + depth_cloud.py</div><div class="mod-tech">[P3] Depth-ICP + depth&rarr;cloud</div></div>
+        </div>
       </div>
 
-      <div class="state-card">
-        <div class="state-num" data-i18n="s6.mode4.num">Mode 4</div>
-        <h4 data-i18n="s6.mode4.title">Review</h4>
-        <ul>
-          <li data-i18n="s6.mode4.li1">Replay motion with timeline scrubber</li>
-          <li data-i18n="s6.mode4.li2">Visualize condylar paths</li>
-          <li data-i18n="s6.mode4.li3">Trim / crop motion recordings</li>
-          <li data-i18n="s6.mode4.li4">Export jaw motion XML</li>
-          <li data-i18n="s6.mode4.li5">Export registered 3D model + video</li>
-        </ul>
+      <div class="arch-layer">
+        <div class="layer-name">
+          <span class="dot" style="background: var(--cyan);"></span>
+          <span>Capture &mdash; JawTrackCapture (Swift / AVFoundation)</span>
+        </div>
+        <div class="layer-modules">
+          <div class="layer-module"><div class="mod-name">CaptureController</div><div class="mod-tech">synchronized RGB (4:3) + Float32 depth</div></div>
+          <div class="layer-module"><div class="mod-name">NpyWriter</div><div class="mod-tech">float32 .npy in meters, NaN = invalid</div></div>
+          <div class="layer-module"><div class="mod-name">intrinsics.json</div><div class="mod-tech">fx fy cx cy at depth resolution</div></div>
+        </div>
+      </div>
+
+      <div class="arch-layer">
+        <div class="layer-name">
+          <span class="dot" style="background: var(--yellow);"></span>
+          <span>Design Tooling (offline)</span>
+        </div>
+        <div class="layer-modules">
+          <div class="layer-module"><div class="mod-name">make_conforming_clip.py</div><div class="mod-tech">voxel blockout + offset + shell</div></div>
+          <div class="layer-module"><div class="mod-name">make_lower_carrier.py</div><div class="mod-tech">manifold union clip+arm+marker plate</div></div>
+          <div class="layer-module"><div class="mod-name">Blender MCP addon</div><div class="mod-tech">interactive dome / carrier modelling</div></div>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- SECTION 7: MARKER -->
+  <!-- SECTION 6: HARDWARE -->
   <section class="section">
-    <div class="section-label" data-i18n="s7.label">Section 7</div>
-    <h2 data-i18n="s7.title">Marker Strategy</h2>
-    <p class="section-desc" data-i18n="s7.desc">
-      Two approaches for the physical marker jig. QR recommended for prototype; custom dots for production accuracy.
+    <div class="section-label">Section 6</div>
+    <h2>3D-Printed Hardware &amp; Capture App</h2>
+    <p class="section-desc">
+      Printable reference designs (detected by geometry, not texture) plus the iOS app that records the
+      exact pipeline format.
     </p>
 
-    <div class="workflow-compare">
-      <div class="workflow-card proposed">
-        <div class="card-tag" data-i18n="s7.qr.tag">Recommended for Prototype</div>
-        <h3 data-i18n="s7.qr.title">QR Codes on Rigid Jig</h3>
-        <div class="cost-line" data-i18n="s7.qr.cost">10-15mm QR codes, 2-3 per jig</div>
-        <ol class="workflow-steps">
-          <li>
-            <strong data-i18n="s7.qr.step1.title">Design</strong>
-            <span data-i18n="s7.qr.step1.desc">3D-print autoclavable rigid plate that clips onto lower front teeth (simplified para-occlusal fork)</span>
-          </li>
-          <li>
-            <strong data-i18n="s7.qr.step2.title">Markers</strong>
-            <span data-i18n="s7.qr.step2.desc">Laser-print 2-3 unique QR codes with known physical spacing onto the jig surface</span>
-          </li>
-          <li>
-            <strong data-i18n="s7.qr.step3.title">Detection</strong>
-            <span data-i18n="s7.qr.step3.desc">Vision framework VNDetectBarcodesRequest. Free, fast, native. Each QR has unique payload for identification</span>
-          </li>
-          <li>
-            <strong data-i18n="s7.qr.step4.title">Accuracy</strong>
-            <span data-i18n="s7.qr.step4.desc">QR corner detection + solvePnP gives ~0.3-0.5mm at 30-40cm distance</span>
-          </li>
-        </ol>
+    <div class="hw-grid">
+      <div class="hw-card">
+        <div class="hw-icon" style="background: rgba(167,139,250,0.12); color: var(--purple);">D</div>
+        <h4>Dome Markers (route SPH)</h4>
+        <div class="hw-spec">4 sizes &middot; R 1.8&ndash;4.6mm &middot; &le;0.8mm tall</div>
+        <div class="hw-role">
+          Hemispherical relief domes, ID encoded by radius of curvature. Detected by sphere-fit, so they
+          revive the geometry detectors and remove the texture dependence. STL set in output/markers/.
+        </div>
       </div>
-
-      <div class="workflow-card current">
-        <div class="card-tag" data-i18n="s7.dot.tag">Future Production Version</div>
-        <h3 data-i18n="s7.dot.title">Custom Circular Dot Pattern</h3>
-        <div class="cost-line" data-i18n="s7.dot.cost">3-5mm dots, 6+ per jig</div>
-        <ol class="workflow-steps">
-          <li>
-            <strong data-i18n="s7.dot.step1.title">Design</strong>
-            <span data-i18n="s7.dot.step1.desc">Same rigid jig with high-contrast circular dots in a known asymmetric pattern</span>
-          </li>
-          <li>
-            <strong data-i18n="s7.dot.step2.title">Markers</strong>
-            <span data-i18n="s7.dot.step2.desc">Smaller dots allow more markers. More points give more overdetermined PnP, more robust solution</span>
-          </li>
-          <li>
-            <strong data-i18n="s7.dot.step3.title">Detection</strong>
-            <span data-i18n="s7.dot.step3.desc">Custom CoreML model or blob detection with sub-pixel centroid refinement. Uses geometry to identify which dot is which</span>
-          </li>
-          <li>
-            <strong data-i18n="s7.dot.step4.title">Accuracy</strong>
-            <span data-i18n="s7.dot.step4.desc">Sub-pixel centroid gives better precision than QR corners. Expected: ~0.1-0.3mm with 6+ points</span>
-          </li>
-        </ol>
+      <div class="hw-card">
+        <div class="hw-icon" style="background: rgba(108,140,255,0.12); color: var(--accent);">C</div>
+        <h4>Tooth-Conforming Clip</h4>
+        <div class="hw-spec">watertight &middot; tooth&rarr;clip median 0.178mm</div>
+        <div class="hw-role">
+          A front-teeth clip generated by voxelizing the real scan (blockout kills undercuts, EDT clearance,
+          marching cubes). Anterior anchor is more universal than a bilateral molar clip.
+        </div>
+      </div>
+      <div class="hw-card">
+        <div class="hw-icon" style="background: rgba(34,211,238,0.12); color: var(--cyan);">L</div>
+        <h4>Single-Piece Lower Carrier</h4>
+        <div class="hw-spec">manifold union &middot; ~30mm lever arm</div>
+        <div class="hw-role">
+          Fuses clip + short arm + marker plate into one print-ready STL. A short arm minimizes the lever-arm
+          amplification of angular error into mm at the teeth.
+        </div>
+      </div>
+      <div class="hw-card">
+        <div class="hw-icon" style="background: rgba(74,222,128,0.12); color: var(--green);">A</div>
+        <h4>JawTrackCapture (iOS)</h4>
+        <div class="hw-spec">RGB 4:3 + depth Float32 + intrinsics + t_ms</div>
+        <div class="hw-role">
+          Builds and captures on a real TrueDepth device, writing sessions in the pipeline's exact format.
+          validate_capture.py gates every session before processing.
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- SECTION 8: ACCURACY -->
+  <!-- SECTION 7: REAL-DATA WALL -->
   <section class="section">
-    <div class="section-label" data-i18n="s8.label">Section 8</div>
-    <h2 data-i18n="s8.title">Feasibility and Expected Accuracy</h2>
-    <p class="section-desc" data-i18n="s8.desc">Honest assessment of each system component.</p>
+    <div class="section-label">Section 7</div>
+    <h2>The Real-Data Wall</h2>
+    <p class="section-desc">
+      All code is done; every approach converges on a few clinic items. See docs/clinic_data_collection.md
+      for the full D1&ndash;D8 list and how to collect it in one round.
+    </p>
 
     <table class="acc-table">
       <thead>
         <tr>
-          <th data-i18n="s8.th1">Component</th>
-          <th data-i18n="s8.th2">Expected Accuracy</th>
-          <th data-i18n="s8.th3">Feasibility</th>
-          <th data-i18n="s8.th4">Notes</th>
+          <th>Data block</th>
+          <th>Needed for</th>
+          <th>Status</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td data-i18n="s8.r1.comp">Marker detection on teeth</td>
-          <td>Sub-pixel (0.03-0.05mm in 2D)</td>
-          <td><span class="badge high" data-i18n="s8.high">High</span></td>
-          <td data-i18n="s8.r1.note">Standard CV, Vision framework, well-proven</td>
+          <td>Lower-arch rescan (&ge;3 markers)</td>
+          <td>Approach 1 (lower SVD)</td>
+          <td><span class="badge low">Needs scheduling</span></td>
         </tr>
         <tr>
-          <td data-i18n="s8.r2.comp">6DoF pose tracking at 60fps</td>
-          <td>~0.3-0.5mm translation, ~0.5 deg rotation</td>
-          <td><span class="badge high" data-i18n="s8.high2">High</span></td>
-          <td data-i18n="s8.r2.note">solvePnP is a solved problem. Pure Swift implementation exists</td>
+          <td>Real TrueDepth video (jaw movement)</td>
+          <td>Every approach end-to-end + smoothing</td>
+          <td><span class="badge med">App ready, test clip passes</span></td>
         </tr>
         <tr>
-          <td data-i18n="s8.r3.comp">Registration to intraoral scan</td>
-          <td data-i18n="s8.r3.acc">Dependent on marker placement precision</td>
-          <td><span class="badge high" data-i18n="s8.high3">High</span></td>
-          <td data-i18n="s8.r3.note">Rigid body math, straightforward with 4+ markers</td>
+          <td>Print carrier / dome + ArUco</td>
+          <td>Approach 2 hardware</td>
+          <td><span class="badge med">STL ready, not printed</span></td>
         </tr>
         <tr>
-          <td data-i18n="s8.r4.comp">Overall jaw tracking (under 1mm)</td>
-          <td>~0.5-1.0mm</td>
-          <td><span class="badge med" data-i18n="s8.med">Medium</span></td>
-          <td data-i18n="s8.r4.note">Achievable with good jig design. Needs validation study</td>
+          <td>Bite scan (Zero Jaw Position)</td>
+          <td>Reference frame</td>
+          <td><span class="badge low">With clinic session</span></td>
         </tr>
         <tr>
-          <td data-i18n="s8.r5.comp">Match Modjaw accuracy (under 0.1mm)</td>
-          <td data-i18n="s8.r5.acc">Not achievable</td>
-          <td><span class="badge low" data-i18n="s8.low">Low</span></td>
-          <td data-i18n="s8.r5.note">iPad optics cannot match dedicated infrared camera system</td>
+          <td>Validation set (&ge;10 volunteers)</td>
+          <td>RMSE &le; 0.5mm, &ge;30fps</td>
+          <td><span class="badge low">After first pass</span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <div class="callout-title">The Single Highest-Value Shoot</div>
+      <p>
+        A marker-on-teeth TrueDepth video (D4a) serves approach 1 <em>and</em> approach 3, and the same clip
+        yields the markerless-vs-marker accuracy comparison for free. Paired with a lower rescan, it unlocks
+        the most in one visit.
+      </p>
+    </div>
+  </section>
+
+  <!-- SECTION 8: STATUS -->
+  <section class="section">
+    <div class="section-label">Section 8</div>
+    <h2>Status &amp; Feasibility</h2>
+    <p class="section-desc">
+      An honest assessment of each component against the targets: RMSE &le; 0.5 mm, &ge;30 fps,
+      inter-marker scale &plusmn;0.1 mm.
+    </p>
+
+    <table class="acc-table">
+      <thead>
+        <tr>
+          <th>Component</th>
+          <th>Feasibility</th>
+          <th>Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Marker extraction from the scan (P1)</td>
+          <td><span class="badge high">High</span></td>
+          <td>Colour + fusion proven on real data (upper 4/4)</td>
         </tr>
         <tr>
-          <td data-i18n="s8.r6.comp">Face mesh via LiDAR</td>
-          <td>~1mm at 1-1.5m</td>
-          <td><span class="badge high" data-i18n="s8.high4">High</span></td>
-          <td data-i18n="s8.r6.note">Sufficient for soft tissue overlay, not micro-aesthetics</td>
+          <td>RGB-only PnP carrier pose (P2)</td>
+          <td><span class="badge high">High</span></td>
+          <td>Non-coplanar layout avoids planar flip; sim 0.22&deg; / 0.35mm at the teeth</td>
         </tr>
         <tr>
-          <td data-i18n="s8.r7.comp">Condylar path computation</td>
-          <td data-i18n="s8.r7.acc">Derived from pose + CT</td>
-          <td><span class="badge high" data-i18n="s8.high5">High</span></td>
-          <td data-i18n="s8.r7.note">Pure math. Quality depends on input tracking quality</td>
+          <td>Markerless Depth-ICP (P3)</td>
+          <td><span class="badge high">High</span></td>
+          <td>Template validated on the real mesh; geometry-only, no texture</td>
         </tr>
         <tr>
-          <td data-i18n="s8.r8.comp">Real-time visualization</td>
-          <td data-i18n="s8.r8.acc">60fps, under 4ms latency</td>
-          <td><span class="badge high" data-i18n="s8.high6">High</span></td>
-          <td data-i18n="s8.r8.note">M5 chip has massive compute headroom</td>
+          <td>Jaw tracking overall (sub-1mm)</td>
+          <td><span class="badge med">Medium</span></td>
+          <td>Numbers are from simulation; needs an end-to-end real run</td>
         </tr>
         <tr>
-          <td data-i18n="s8.r9.comp">Export to dental CAD</td>
-          <td data-i18n="s8.r9.acc">Format compatibility</td>
-          <td><span class="badge med" data-i18n="s8.med2">Medium</span></td>
-          <td data-i18n="s8.r9.note">Exocad accepts XML jaw motion import. Format docs may be limited</td>
+          <td>Match Modjaw (sub-0.1mm)</td>
+          <td><span class="badge low">Low</span></td>
+          <td>Consumer optics can't match a dedicated IR rig</td>
+        </tr>
+        <tr>
+          <td>iPhone capture app</td>
+          <td><span class="badge high">High</span></td>
+          <td>Builds + captures for real; validator passes</td>
         </tr>
       </tbody>
     </table>
   </section>
 
-  <!-- SECTION 9: PROJECT STRUCTURE -->
+  <!-- SECTION 9: REPO STRUCTURE -->
   <section class="section">
-    <div class="section-label" data-i18n="s9.label">Section 9</div>
-    <h2 data-i18n="s9.title">Project File Structure</h2>
-    <p class="section-desc" data-i18n="s9.desc">Swift Package layout. Feature-organized, not type-organized.</p>
+    <div class="section-label">Section 9</div>
+    <h2>Repository Structure</h2>
+    <p class="section-desc">
+      Organized by feature. Patient data (data/, output/) is gitignored and kept out of the repo.
+    </p>
 
-    <div class="file-tree"><span class="dir">JawTracker/</span>
-+-- <span class="dir">App/</span>
-|   +-- <span class="file">JawTrackerApp.swift</span>
-|   +-- <span class="file">ContentView.swift</span>
-|
-+-- <span class="dir">Features/</span>
-|   +-- <span class="dir">Setup/</span>
-|   |   +-- <span class="file">SetupView.swift</span>
-|   |   +-- <span class="file">MeshImporter.swift</span>          <span class="comment"># STL/PLY import via ModelIO</span>
-|   |   +-- <span class="file">PatientStore.swift</span>
-|   |
-|   +-- <span class="dir">Calibration/</span>
-|   |   +-- <span class="file">CalibrationView.swift</span>
-|   |   +-- <span class="file">CalibrationSession.swift</span>    <span class="comment"># Guides user through alignment</span>
-|   |   +-- <span class="file">RegistrationSolver.swift</span>    <span class="comment"># Horn's method rigid body align</span>
-|   |
-|   +-- <span class="dir">Capture/</span>
-|   |   +-- <span class="file">CaptureView.swift</span>
-|   |   +-- <span class="file">ARSessionManager.swift</span>      <span class="comment"># ARKit session lifecycle</span>
-|   |   +-- <span class="file">MarkerDetector.swift</span>        <span class="comment"># Vision framework pipeline</span>
-|   |   +-- <span class="file">PnPSolver.swift</span>             <span class="comment"># Pure Swift Accelerate/LAPACK</span>
-|   |   +-- <span class="file">KalmanFilter.swift</span>          <span class="comment"># 6DoF pose smoothing</span>
-|   |   +-- <span class="file">MotionRecorder.swift</span>        <span class="comment"># Accumulate + timestamp poses</span>
-|   |
-|   +-- <span class="dir">Review/</span>
-|   |   +-- <span class="file">ReviewView.swift</span>
-|   |   +-- <span class="file">MotionPlayer.swift</span>          <span class="comment"># Timeline playback</span>
-|   |   +-- <span class="file">CondylarPathComputer.swift</span>  <span class="comment"># Rigid body to condyle trajectory</span>
-|   |   +-- <span class="file">ExportManager.swift</span>         <span class="comment"># XML STL video export</span>
-|   |
-|   +-- <span class="dir">Shared/</span>
-|       +-- <span class="file">JawPose.swift</span>               <span class="comment"># Struct: position + orientation + timestamp</span>
-|       +-- <span class="file">RegistrationMatrix.swift</span>    <span class="comment"># 4x4 transform wrapper</span>
-|       +-- <span class="file">MathUtils.swift</span>             <span class="comment"># simd extensions quaternion helpers</span>
-|
-+-- <span class="dir">Domain/</span>
-|   +-- <span class="file">Patient.swift</span>
-|   +-- <span class="file">Session.swift</span>
-|   +-- <span class="file">JawMotionTrack.swift</span>            <span class="comment"># Array&lt;JawPose&gt; + metadata</span>
-|
-+-- <span class="dir">Resources/</span>
-    +-- <span class="file">DefaultMarkerGeometry.json</span>      <span class="comment"># Known marker physical dimensions</span></div>
+    <div class="file-tree"><span class="dir">jaw-motion/</span>
++-- <span class="dir">JawTrack/</span>                       <span class="comment"># Python pipeline (marker-agnostic 3D core)</span>
+|   +-- <span class="file">extract_markers_*.py</span>        <span class="comment"># colour / relief / render2d / fusion / sphere</span>
+|   +-- <span class="file">marker_detector[_aruco].py</span>  <span class="comment"># HSV / ArUco frame detection</span>
+|   +-- <span class="file">marker_localizer.py</span>         <span class="comment"># back-project 2D -&gt; 3D via TrueDepth</span>
+|   +-- <span class="file">scale_verify.py</span>             <span class="comment"># inter-marker distance +/-0.1 mm</span>
+|   +-- <span class="file">jaw_tracker.py</span>              <span class="comment"># SVD 6DOF + auto-label</span>
+|   +-- <span class="file">registration.py</span>             <span class="comment"># align to dental frame</span>
+|   +-- <span class="file">carrier_pose.py</span>             <span class="comment"># [P2] RGB-only PnP</span>
+|   +-- <span class="file">carrier_registration.py</span>     <span class="comment"># [P2] carrier -&gt; dental</span>
+|   +-- <span class="file">markerless_icp.py</span>           <span class="comment"># [P3] Depth-ICP tracking</span>
+|   +-- <span class="file">depth_cloud.py</span>              <span class="comment"># [P3] depth map -&gt; point cloud</span>
+|   +-- <span class="file">visualize_jaw.py</span>            <span class="comment"># Open3D player + headless render</span>
+|   +-- <span class="file">run_pipeline.py</span>             <span class="comment"># single-command orchestrator</span>
+|   +-- <span class="file">validate_capture.py</span>         <span class="comment"># validate an iPhone session</span>
+|   +-- <span class="dir">tests/</span>                      <span class="comment"># 80 synthetic-data tests</span>
++-- <span class="dir">JawTrackCapture/</span>               <span class="comment"># iOS app: RGB + TrueDepth (Swift)</span>
++-- <span class="dir">tools/</span>                         <span class="comment"># make_conforming_clip.py, make_lower_carrier.py, Blender MCP</span>
++-- <span class="dir">docs/</span>                          <span class="comment"># specs, plans, clinic data-collection guide</span>
++-- <span class="file">plan.md</span>                        <span class="comment"># work plan + status</span></div>
   </section>
 
   <footer class="page-footer">
-    <span data-i18n="footer.left">iPad Jaw Motion Tracking &mdash; Architecture Specification v1.0</span>
-    <span data-i18n="footer.right">May 2026</span>
+    <span>JawMotion &mdash; Architecture Specification &middot; CP-2026-A4, Team 4</span>
+    <span>repo: jaw-motion</span>
   </footer>
 
 </div>
-
-<script>
-const T = {
-  th: {
-    'header.tag': 'ข้อกำหนดโครงการ',
-    'header.title': 'การติดตามการเคลื่อนไหวขากรรไกรด้วย iPad<br>สำหรับทันตกรรมจัดฟันดิจิทัล',
-    'header.subtitle': 'ทดแทนเครื่องสแกนใบหน้าเฉพาะทาง (Shining3D) ด้วย iPad Pro M5 และซอฟต์แวร์ที่พัฒนาขึ้นเอง เพื่อบันทึกการเคลื่อนไหวขากรรไกรในต้นทุนที่ต่ำกว่ามาก พร้อมเชื่อมต่อกับขั้นตอนสแกนภายในช่องปากและ CT ที่มีอยู่',
-    'header.meta1': 'สถาปัตยกรรม v1.0',
-    'header.meta2': 'พฤษภาคม 2026',
-    'header.meta3': 'เป้าหมาย: iPad Pro 13 นิ้ว (M5, 2025)',
-    's1.label': 'ส่วนที่ 1',
-    's1.title': 'ขั้นตอนปัจจุบัน vs. ขั้นตอนที่เสนอ',
-    's1.desc': 'ขั้นตอนทางคลินิกปัจจุบันใช้อุปกรณ์สแกน 3 ชิ้นแยกกัน ข้อเสนอของเราทดแทนเครื่องสแกนใบหน้าเฉพาะทางด้วย iPad โดยคงเครื่องสแกนภายในช่องปากและ CT scan ไว้เช่นเดิม',
-    's1.current.tag': 'ขั้นตอนปัจจุบัน',
-    's1.current.title': 'ระบบ 3 อุปกรณ์',
-    's1.current.cost': 'เครื่องสแกน Shining3D: ~$5,000-$15,000+',
-    's1.current.step1.title': 'สแกนภายในช่องปาก',
-    's1.current.step1.desc': 'โมเดลฟันความแม่นยำสูง (STL) ผ่าน iTero, TRIOS หรือ Medit scanner',
-    's1.current.step2.title': 'สแกนใบหน้า + การเคลื่อนไหวขากรรไกร (Shining3D)',
-    's1.current.step2.desc': 'ที่ถ่างแก้มเปิดให้เห็นฟัน ติด Marker บนฟัน Shining3D จับภาพเรขาคณิตใบหน้า + ติดตาม Marker ระหว่างการเคลื่อนไหวขากรรไกรเพื่อบันทึกข้อมูลการเคลื่อนไหว',
-    's1.current.step3.title': 'CT / CBCT Scan',
-    's1.current.step3.desc': 'ข้อมูลกระโหลกศีรษะและกระดูกขากรรไกร (DICOM) ให้ตำแหน่ง Condyle และสัณฐานวิทยาของกระดูก',
-    's1.current.step4.title': 'การลงทะเบียนและรวมข้อมูล',
-    's1.current.step4.desc': 'จัดแนวชุดข้อมูลทั้ง 3 ผ่าน Marker ร่วมบนฟัน ฟัน (สแกนภายในช่องปาก) ลงทะเบียนกับใบหน้า (Shining3D) ลงทะเบียนกับกระดูก (CT) รวมเป็นโมเดลดิจิทัลผู้ป่วยชิ้นเดียว',
-    's1.current.step5.title': 'วางแผนการรักษา',
-    's1.current.step5.desc': 'ข้อมูลการเคลื่อนไหวขากรรไกรส่งออกไปยัง Virtual Articulator (Exocad / 3Shape) จำลองการสบฟัน ออกแบบงานบูรณะ',
-    's1.proposed.tag': 'ขั้นตอนที่เสนอ',
-    's1.proposed.title': 'iPad ทดแทนเครื่องสแกนใบหน้า',
-    's1.proposed.cost': 'iPad Pro M5: ~$1,100-$1,600',
-    's1.proposed.step1.title': 'สแกนภายในช่องปาก',
-    's1.proposed.step1.desc': 'เหมือนขั้นตอนปัจจุบัน ไม่เปลี่ยนแปลง โมเดลฟันความแม่นยำสูง (STL)',
-    's1.proposed.step2.title': 'สแกนใบหน้า + การเคลื่อนไหวขากรรไกร (iPad Pro M5)',
-    's1.proposed.step2.desc': 'ที่ถ่างแก้ม + Marker บนฟันเหมือนเดิม กล้องหลัง iPad ตรวจจับ Marker ผ่าน Vision framework solvePnP คำนวณท่าทางขากรรไกร 6DoF ทุกเฟรม LiDAR จับภาพ Face Mesh หยาบ แอปบันทึกที่ 60fps',
-    's1.proposed.step3.title': 'CT / CBCT Scan',
-    's1.proposed.step3.desc': 'เหมือนขั้นตอนปัจจุบัน ไม่เปลี่ยนแปลง กระโหลกศีรษะและกระดูกขากรรไกร (DICOM)',
-    's1.proposed.step4.title': 'การลงทะเบียนและรวมข้อมูล (ในแอป)',
-    's1.proposed.step4.desc': 'การจัดแนว Rigid Body จาก Marker เหมือนเดิม คำนวณบนอุปกรณ์ด้วย Accelerate framework แสดงผลตัวอย่างแบบเรียลไทม์ผ่าน RealityKit',
-    's1.proposed.step5.title': 'ส่งออกไปยัง Dental CAD',
-    's1.proposed.step5.desc': 'ข้อมูลการเคลื่อนไหวขากรรไกรในรูปแบบ XML เข้ากันได้กับ Exocad Jaw Motion Import module ส่งออก STL ที่ลงทะเบียนแล้ว + Face Mesh',
-    's1.callout.title': 'ข้อมูลสำคัญ',
-    's1.callout.text': 'iPad <strong>ไม่จำเป็น</strong>ต้องจับภาพเรขาคณิตของฟัน เครื่องสแกนภายในช่องปากทำได้ด้วยความแม่นยำที่สูงกว่ามาก iPad ต้องการเพียง<strong>เห็น Marker</strong> บนฟัน <strong>ติดตามตำแหน่ง</strong>ตลอดเวลา และ<strong>ลงทะเบียน</strong>กับสแกนภายในช่องปาก นี่คือปัญหา Computer Vision ในการติดตาม Marker ไม่ใช่ปัญหาการสแกน 3 มิติ',
-    's2.label': 'ส่วนที่ 2',
-    's2.title': 'รายการฮาร์ดแวร์ iPad Pro M5',
-    's2.desc': 'เซ็นเซอร์และความสามารถทุกอย่างบนอุปกรณ์ แมปกับบทบาทในระบบติดตามขากรรไกร',
-    's2.rear.title': 'กล้องหลังมุมกว้าง',
-    's2.rear.role': '<strong>ตัวติดตาม Marker หลัก</strong> หันหน้าเข้าผู้ป่วย ตรวจจับ Marker บนฟันผ่าน Vision framework ที่ 30-40cm: ~0.1mm ต่อพิกเซล การตรวจจับ Sub-pixel ให้ความแม่นยำ 2D ~0.03-0.05mm มี Slow-motion 240fps สำหรับการบันทึกความเร็วสูง',
-    's2.lidar.title': 'เครื่องสแกน LiDAR',
-    's2.lidar.role': '<strong>จับภาพ Face Mesh</strong> จับภาพเรขาคณิตใบหน้า 3D หยาบในขั้นตอนตั้งค่า ความแม่นยำ: ~1mm ที่ 1-1.5m (90% ของจุดต่ำกว่า 1mm) ไม่ใช้สำหรับติดตาม Marker ที่ต้องการความแม่นยำสูง เสริม ARKit World Tracking',
-    's2.chip.title': 'ชิป M5',
-    's2.chip.role': '<strong>พลังการประมวลผล</strong> Neural Engine รันการตรวจจับ Marker ของ Vision (~2-3ms/เฟรม) CPU จัดการ PnP solver + Kalman filter (~1ms/เฟรม) GPU เรนเดอร์ฉาก RealityKit 3D Pipeline รวม: ~3-4ms จากงบเฟรม 16.6ms',
-    's2.imu.title': 'เซ็นเซอร์ IMU',
-    's2.imu.role': '<strong>Visual-Inertial Odometry (VIO)</strong> ผสานกับข้อมูลกล้องโดย ARKit เพื่อติดตามตำแหน่งอุปกรณ์ใน 3D แยกการเคลื่อนไหวของ iPad กับการเคลื่อนไหวขากรรไกรโดยอัตโนมัติ สำคัญสำหรับระบบพิกัด World-space ที่เสถียร',
-    's2.truedepth.title': 'กล้อง TrueDepth (หน้า)',
-    's2.truedepth.role': '<strong>ไม่ใช้สำหรับติดตามผู้ป่วย</strong> (หันหน้าเข้าผู้ปฏิบัติงาน ไม่ใช่ผู้ป่วย) อาจใช้ควบคุม UI ด้วยใบหน้าผู้ปฏิบัติงานหรือโหมดแสดงตัวอย่าง ARKit face tracking พร้อมใช้งานสำหรับฟีเจอร์ในอนาคต',
-    's2.storage.title': 'พื้นที่จัดเก็บและ I/O',
-    's2.storage.role': '<strong>บันทึกและส่งออก Session</strong> บันทึก ProRes สำหรับวิดีโอคุณภาพอ้างอิง USB-C สำหรับถ่ายโอนไฟล์โดยตรงไปยังเวิร์กสเตชันคลินิก Wi-Fi 7 สำหรับส่งออกไร้สายไปยังซอฟต์แวร์ CAD',
-    's3.label': 'ส่วนที่ 3',
-    's3.title': 'สถาปัตยกรรมซอฟต์แวร์แบบเลเยอร์',
-    's3.desc': '5 เลเยอร์จากการจับภาพฮาร์ดแวร์ถึงส่วนติดต่อผู้ใช้ แต่ละเลเยอร์มีหน้าที่รับผิดชอบเดียว Framework ทั้งหมดเป็น Native Apple ไม่พึ่งพา Third-party',
-    's3.layer1.name': 'เลเยอร์นำเสนอ &mdash; SwiftUI + RealityKit',
-    's3.layer1.mod1.name': 'แสดงภาพกล้องสด',
-    's3.layer1.mod2.name': 'การซ้อน Marker',
-    's3.layer1.mod3.name': 'เรนเดอร์ฟัน 3D',
-    's3.layer1.mod4.name': 'เล่นซ้ำการเคลื่อนไหว',
-    's3.layer1.mod5.name': 'ควบคุมการส่งออก',
-    's3.layer2.name': 'เลเยอร์ประสานงาน &mdash; SessionManager (Swift Actor)',
-    's3.layer2.mod1.name': 'State Machine',
-    's3.layer2.mod2.name': 'ตัวจัดการ Pipeline',
-    's3.layer2.mod3.name': 'การกู้คืนจากข้อผิดพลาด',
-    's3.layer3.name': 'เลเยอร์ประมวลผล &mdash; อัลกอริทึมหลัก',
-    's3.layer4.name': 'เลเยอร์จับภาพ &mdash; ARKit',
-    's3.layer4.mod1.tech': 'กล้องหลัง + LiDAR + VIO fusion',
-    's3.layer4.mod2.tech': 'ค่า fx, fy, cx, cy อัตโนมัติทุกเฟรม',
-    's3.layer4.mod3.tech': 'LiDAR sceneDepth สำหรับ Face Mesh',
-    's3.layer4.mod4.tech': '6DoF camera-to-world transform',
-    's3.layer5.name': 'เลเยอร์ข้อมูล &mdash; นำเข้า / ส่งออก / จัดเก็บ',
-    's3.layer5.mod1.name': 'นำเข้า Mesh',
-    's3.layer5.mod2.name': 'นำเข้า DICOM',
-    's3.layer5.mod2.tech': 'ข้อมูลกระดูก CT (ทางเลือก)',
-    's3.layer5.mod3.name': 'จัดเก็บ Session',
-    's3.layer5.mod4.name': 'ส่งออกการเคลื่อนไหวขากรรไกร',
-    's3.layer5.mod4.tech': 'XML สำหรับ Exocad / 3Shape import',
-    's3.layer5.mod5.name': 'ส่งออกวิดีโอ',
-    's3.layer5.mod5.tech': 'ProRes / H.264 บันทึก Session',
-    's4.label': 'ส่วนที่ 4',
-    's4.title': 'Pipeline การประมวลผลต่อเฟรม',
-    's4.desc': 'ทุกเฟรมที่ 60fps ผ่าน Pipeline 7 ขั้นตอนนี้ การประมวลผลรวม: ~3-4ms จากงบ 16.6ms ชิป M5 มี Headroom เหลือเฟือ',
-    's4.pipe1.title': 'ตรวจจับ Marker',
-    's4.pipe1.detail': 'Vision framework รัน VNDetectBarcodesRequest บนเฟรมกล้องแต่ละเฟรม ตรวจจับ QR code บน Rigid Jig ที่ติดกับฟันล่าง คืนค่า 4 จุดมุมต่อ Marker ในพิกัดพิกเซล',
-    's4.pipe2.title': 'แก้ความบิดเบือนและทำให้เป็นมาตรฐาน',
-    's4.pipe2.detail': 'ใช้ Camera Intrinsics (ความยาวโฟกัส, จุดหลัก) ที่ ARFrame.camera ให้โดยอัตโนมัติ แปลงพิกัดพิกเซลเป็นพิกัดภาพมาตรฐาน',
-    's4.pipe3.title': 'solvePnP &mdash; การประมาณท่าทาง 6DoF',
-    's4.pipe3.detail': 'จากเรขาคณิตจริงที่รู้ของ Marker Jig (จุด 3D) และการฉายภาพ 2D คำนวณท่าทางเต็ม (การหมุน + การเลื่อน) สัมพันธ์กับกล้อง ใช้ DLT homography, SVD decomposition และ Polar decomposition ผ่าน Accelerate/LAPACK ใน Pure Swift',
-    's4.pipe4.title': 'แปลงเป็น World Space',
-    's4.pipe4.detail': 'คูณท่าทาง Marker ใน Camera-space ด้วย Camera-to-world transform ของ ARKit (จาก Visual-Inertial Odometry) ให้ท่าทางใน World-space ที่เสถียรแม้มือผู้ปฏิบัติงานจะเคลื่อน',
-    's4.pipe5.title': 'Kalman Filter + การปรับเรียบ',
-    's4.pipe5.detail': 'ลด Measurement Noise และปฏิเสธเฟรมผิดปกติ SLERP interpolation สำหรับการปรับเรียบการหมุน (ค่าเฉลี่ย 5 เฟรม) ปฏิเสธท่าทางที่ Reprojection Error เกินเกณฑ์',
-    's4.pipe6.title': 'ใช้ Registration Transform',
-    's4.pipe6.detail': 'คูณ JawPose ที่ปรับเรียบแล้วด้วย Registration Matrix ที่คำนวณไว้ล่วงหน้า (ระบบพิกัด Marker Jig ไปยังสแกนภายในช่องปาก) แมปตำแหน่ง Marker ที่ติดตามไปยังตำแหน่งโมเดลฟันที่แม่นยำ',
-    's4.pipe7.title': 'เรนเดอร์ + บันทึก',
-    's4.pipe7.detail': 'อัปเดตฉาก RealityKit: เลื่อน Teeth Model Entity ไปตำแหน่งใหม่ เพิ่ม JawPose ลงใน Motion Recording Log อัปเดตการแสดง Condylar Path ถ้ามีข้อมูล CT',
-    's4.callout.title': 'งบประมาณประสิทธิภาพ',
-    's4.callout.text': 'ที่ 60fps แต่ละเฟรมมีงบ 16.6ms CPU Pipeline ใช้ ~3-4ms รวม เหลือ Headroom 12+ ms ระบบสามารถรองรับการประมวลผลเพิ่มเติม เช่น การปรับปรุง Face Mesh แบบเรียลไทม์ หรือ Multi-marker Fusion โดยไม่ Drop Frame',
-    's5.label': 'ส่วนที่ 5',
-    's5.title': 'แผนผัง Apple Framework',
-    's5.desc': 'ไม่พึ่งพา Third-party ทุกส่วนประกอบใช้ Native Apple Framework เพื่อประสิทธิภาพสูงสุด Binary ขนาดเล็กกว่า และเข้ากันได้กับ App Store',
-    's5.th1': 'Framework',
-    's5.th2': 'งาน',
-    's5.th3': 'ทำไมถึงเลือก',
-    's5.arkit.task': 'ฟีดกล้อง, LiDAR depth, ท่าทางอุปกรณ์, Camera Intrinsics',
-    's5.arkit.why': 'Session เดียวให้ข้อมูลเซ็นเซอร์ทั้งหมดที่ผสานกับ VIO Intrinsics ที่ปรับเทียบอัตโนมัติไม่ต้องปรับเทียบกล้องด้วยมือ',
-    's5.vision.task': 'ตรวจจับ QR / barcode marker',
-    's5.vision.why': 'รันบน Neural Engine (~2ms) VNDetectBarcodesRequest ให้พิกัดมุมโดยตรง รองรับ CoreML model สำหรับ Dot Marker ด้วย',
-    's5.accelerate.task': 'PnP solver, SVD, การดำเนินการเมทริกซ์',
-    's5.accelerate.why': 'LAPACK sgesvd_ สำหรับ Homography Decomposition พีชคณิตเชิงเส้นที่เร่งด้วยฮาร์ดแวร์ พิสูจน์แล้วใน Pure Swift PnP',
-    's5.simd.task': 'คณิตศาสตร์เวกเตอร์/เมทริกซ์, ควอเทอร์เนียน',
-    's5.simd.why': 'อยู่ใน Swift Standard Library SIMD-optimized float4x4, quatf Zero-cost Abstraction สำหรับคณิตศาสตร์ 3D',
-    's5.realitykit.task': 'การเรนเดอร์ 3D, แสดงโมเดลฟัน, AR Overlay',
-    's5.realitykit.why': 'เรนเดอร์เรอร์ที่ GPU-optimized โหลด STL/USDZ ผ่าน ModelIO เชื่อมกับ ARKit Anchors สำหรับ AR Alignment อัตโนมัติ',
-    's5.modelio.task': 'นำเข้า/ส่งออก 3D Mesh (STL, PLY, OBJ)',
-    's5.modelio.why': 'จัดการสแกนภายในช่องปาก (STL) นำเข้าและส่งออกโมเดลที่ลงทะเบียน รองรับการจัดการ Mesh และแปลงรูปแบบ',
-    's5.swiftui.task': 'ส่วนติดต่อผู้ใช้',
-    's5.swiftui.why': 'Framework UI มาตรฐานของ iPad เชื่อมกับ RealityView สำหรับเนื้อหา AR เลย์เอาต์ปรับตัวสำหรับ iPad Pro 11 นิ้ว และ 13 นิ้ว',
-    's5.swiftdata.task': 'บันทึกผู้ป่วย, จัดเก็บ Session',
-    's5.swiftdata.why': 'เลเยอร์จัดเก็บข้อมูลแบบ Native จัดเก็บข้อมูลผู้ป่วย, Calibration, Motion Recording iCloud sync เป็นไปได้',
-    's6.label': 'ส่วนที่ 6',
-    's6.title': 'State Machine ของแอปพลิเคชัน',
-    's6.desc': '4 โหมดตามลำดับ แต่ละโหมดต้องเสร็จสมบูรณ์ก่อนที่โหมดถัดไปจะพร้อมใช้งาน',
-    's6.mode1.num': 'โหมด 1',
-    's6.mode1.title': 'ตั้งค่า',
-    's6.mode1.li1': 'นำเข้าสแกนภายในช่องปาก (STL)',
-    's6.mode1.li2': 'นำเข้าข้อมูล CT (DICOM, ทางเลือก)',
-    's6.mode1.li3': 'ใส่ข้อมูลผู้ป่วย',
-    's6.mode1.li4': 'เลือกการกำหนดค่า Marker Jig',
-    's6.mode1.li5': 'ตรวจสอบคุณภาพ Mesh ที่นำเข้า',
-    's6.mode2.num': 'โหมด 2',
-    's6.mode2.title': 'สอบเทียบ',
-    's6.mode2.li1': 'วาง Marker Jig บนฟันล่าง',
-    's6.mode2.li2': 'ใส่ที่ถ่างแก้ม',
-    's6.mode2.li3': 'iPad ตรวจจับ Marker + ฟัน',
-    's6.mode2.li4': 'ผู้ใช้ยืนยันการจัดแนวบนหน้าจอ',
-    's6.mode2.li5': 'คำนวณ Registration Matrix',
-    's6.mode3.num': 'โหมด 3',
-    's6.mode3.title': 'จับภาพ',
-    's6.mode3.li1': 'ติดตาม Marker แบบเรียลไทม์ 60fps',
-    's6.mode3.li2': 'ผู้ป่วยทำการเคลื่อนไหวขากรรไกร',
-    's6.mode3.li3': 'แสดงตัวอย่างสด: ฟันเคลื่อนตามขากรรไกร',
-    's6.mode3.li4': 'บันทึก Motion Track ที่สมบูรณ์',
-    's6.mode3.li5': 'ทางเลือก: LiDAR Face Mesh Snapshot',
-    's6.mode4.num': 'โหมด 4',
-    's6.mode4.title': 'ทบทวน',
-    's6.mode4.li1': 'เล่นซ้ำการเคลื่อนไหวด้วย Timeline Scrubber',
-    's6.mode4.li2': 'แสดงผล Condylar Path',
-    's6.mode4.li3': 'ตัด / ครอป Motion Recording',
-    's6.mode4.li4': 'ส่งออก Jaw Motion XML',
-    's6.mode4.li5': 'ส่งออกโมเดล 3D ที่ลงทะเบียนแล้ว + วิดีโอ',
-    's7.label': 'ส่วนที่ 7',
-    's7.title': 'กลยุทธ์ Marker',
-    's7.desc': '2 แนวทางสำหรับ Marker Jig ทางกายภาพ แนะนำ QR สำหรับ Prototype; Custom Dot สำหรับความแม่นยำระดับ Production',
-    's7.qr.tag': 'แนะนำสำหรับ Prototype',
-    's7.qr.title': 'QR Code บน Rigid Jig',
-    's7.qr.cost': 'QR code 10-15mm, 2-3 ตัวต่อ Jig',
-    's7.qr.step1.title': 'ออกแบบ',
-    's7.qr.step1.desc': 'พิมพ์ 3D แผ่น Rigid ที่สามารถนึ่งฆ่าเชื้อได้ ยึดติดกับฟันหน้าล่าง (Para-occlusal Fork แบบง่าย)',
-    's7.qr.step2.title': 'Marker',
-    's7.qr.step2.desc': 'พิมพ์เลเซอร์ QR code เฉพาะ 2-3 ตัวที่มีระยะห่างทางกายภาพที่ทราบบนพื้นผิว Jig',
-    's7.qr.step3.title': 'การตรวจจับ',
-    's7.qr.step3.desc': 'Vision framework VNDetectBarcodesRequest ฟรี เร็ว Native QR แต่ละตัวมี Payload เฉพาะสำหรับระบุตัวตน',
-    's7.qr.step4.title': 'ความแม่นยำ',
-    's7.qr.step4.desc': 'การตรวจจับมุม QR + solvePnP ให้ ~0.3-0.5mm ที่ระยะ 30-40cm',
-    's7.dot.tag': 'เวอร์ชัน Production ในอนาคต',
-    's7.dot.title': 'รูปแบบจุดวงกลมแบบกำหนดเอง',
-    's7.dot.cost': 'จุด 3-5mm, 6+ ต่อ Jig',
-    's7.dot.step1.title': 'ออกแบบ',
-    's7.dot.step1.desc': 'Rigid Jig เดียวกันกับจุดวงกลม High-contrast ในรูปแบบอสมมาตรที่ทราบ',
-    's7.dot.step2.title': 'Marker',
-    's7.dot.step2.desc': 'จุดที่เล็กกว่าให้ Marker มากขึ้น จุดมากขึ้นให้ PnP ที่ Overdetermined มากขึ้น คำตอบที่ Robust มากขึ้น',
-    's7.dot.step3.title': 'การตรวจจับ',
-    's7.dot.step3.desc': 'CoreML model แบบกำหนดเองหรือ Blob Detection กับ Sub-pixel Centroid Refinement ใช้เรขาคณิตเพื่อระบุว่าจุดไหนเป็นจุดไหน',
-    's7.dot.step4.title': 'ความแม่นยำ',
-    's7.dot.step4.desc': 'Sub-pixel centroid ให้ความแม่นยำดีกว่ามุม QR คาดว่า: ~0.1-0.3mm กับ 6+ จุด',
-    's8.label': 'ส่วนที่ 8',
-    's8.title': 'ความเป็นไปได้และความแม่นยำที่คาดหวัง',
-    's8.desc': 'การประเมินอย่างตรงไปตรงมาของแต่ละส่วนประกอบของระบบ',
-    's8.th1': 'ส่วนประกอบ',
-    's8.th2': 'ความแม่นยำที่คาดหวัง',
-    's8.th3': 'ความเป็นไปได้',
-    's8.th4': 'หมายเหตุ',
-    's8.r1.comp': 'การตรวจจับ Marker บนฟัน',
-    's8.r1.note': 'CV มาตรฐาน, Vision framework, พิสูจน์แล้ว',
-    's8.r2.comp': 'การติดตามท่าทาง 6DoF ที่ 60fps',
-    's8.r2.note': 'solvePnP เป็นปัญหาที่แก้ไขแล้ว มี Pure Swift implementation',
-    's8.r3.comp': 'การลงทะเบียนกับสแกนภายในช่องปาก',
-    's8.r3.acc': 'ขึ้นอยู่กับความแม่นยำในการวาง Marker',
-    's8.r3.note': 'คณิตศาสตร์ Rigid Body ตรงไปตรงมากับ 4+ Marker',
-    's8.r4.comp': 'การติดตามขากรรไกรโดยรวม (ต่ำกว่า 1mm)',
-    's8.r4.note': 'ทำได้ด้วยการออกแบบ Jig ที่ดี ต้องการการศึกษาตรวจสอบ',
-    's8.r5.comp': 'เทียบเท่าความแม่นยำ Modjaw (ต่ำกว่า 0.1mm)',
-    's8.r5.acc': 'ทำไม่ได้',
-    's8.r5.note': 'เลนส์ iPad ไม่สามารถเทียบเท่าระบบกล้องอินฟราเรดเฉพาะทาง',
-    's8.r6.comp': 'Face Mesh ผ่าน LiDAR',
-    's8.r6.note': 'เพียงพอสำหรับ Soft Tissue Overlay ไม่ใช่ Micro-aesthetics',
-    's8.r7.comp': 'การคำนวณ Condylar Path',
-    's8.r7.acc': 'คำนวณจาก Pose + CT',
-    's8.r7.note': 'คณิตศาสตร์ล้วน คุณภาพขึ้นอยู่กับคุณภาพการติดตาม Input',
-    's8.r8.comp': 'การแสดงผลแบบเรียลไทม์',
-    's8.r8.acc': '60fps, Latency ต่ำกว่า 4ms',
-    's8.r8.note': 'ชิป M5 มี Compute Headroom มาก',
-    's8.r9.comp': 'ส่งออกไปยัง Dental CAD',
-    's8.r9.acc': 'ความเข้ากันได้ของรูปแบบ',
-    's8.r9.note': 'Exocad รับ XML jaw motion import เอกสารรูปแบบอาจมีจำกัด',
-    's8.high': 'สูง',
-    's8.high2': 'สูง',
-    's8.high3': 'สูง',
-    's8.high4': 'สูง',
-    's8.high5': 'สูง',
-    's8.high6': 'สูง',
-    's8.med': 'ปานกลาง',
-    's8.med2': 'ปานกลาง',
-    's8.low': 'ต่ำ',
-    's9.label': 'ส่วนที่ 9',
-    's9.title': 'โครงสร้างไฟล์โปรเจกต์',
-    's9.desc': 'เลย์เอาต์ Swift Package จัดระเบียบตามฟีเจอร์ ไม่ใช่ตามประเภท',
-    'footer.left': 'การติดตามการเคลื่อนไหวขากรรไกรด้วย iPad &mdash; ข้อกำหนดสถาปัตยกรรม v1.0',
-    'footer.right': 'พฤษภาคม 2026',
-  }
-};
-
-let currentLang = 'en';
-const enCache = {};
-
-function setLang(lang) {
-  if (lang === currentLang) return;
-
-  document.querySelectorAll('.lang-btn').forEach(function(btn) {
-    btn.classList.toggle('active', btn.dataset.lang === lang);
-  });
-
-  document.documentElement.lang = lang;
-
-  document.querySelectorAll('[data-i18n]').forEach(function(el) {
-    var key = el.dataset.i18n;
-
-    if (!enCache[key]) {
-      enCache[key] = el.innerHTML;
-    }
-
-    if (lang === 'th' && T.th[key]) {
-      el.innerHTML = T.th[key];
-    } else if (lang === 'en' && enCache[key]) {
-      el.innerHTML = enCache[key];
-    }
-  });
-
-  currentLang = lang;
-}
-</script>
 </body>
 </html>

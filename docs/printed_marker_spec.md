@@ -1,121 +1,121 @@
-# JawTrack — สเปก marker พิมพ์ 3 มิติ (โดมนูน, ID ด้วยขนาด) — "Pattern 1.5"
+# JawTrack — 3D-printed marker spec (raised dome, ID by size) — "Pattern 1.5"
 
-> อัปเดต 2026-06-26 | Team 4 | CP-2026-A4
-> เอกสารนี้ = **input ให้ฝั่งผลิต/พิมพ์ 3 มิติ** เพื่อทำ marker รุ่นใหม่ไปเก็บข้อมูลคลินิกพร้อมกัน
-> ออกแบบให้แก้ failure mode ของ marker flush ชุด 2026-06-10 โดยตรง
-
----
-
-## 0. สรุปบรรทัดเดียว
-พิมพ์ **โดมครึ่งทรงกลม (hemisphere)** เรซินทันตกรรม สีด้านตัดกับฟัน, ฐาน Ø ~3 mm,
-**เข้ารหัส ID ด้วยรัศมีความโค้ง/ความสูงโดมที่ต่างกันต่อจุด** → ตรวจด้วย **sphere-fit**
-(`extract_markers_sphere.py`) ที่อ่าน *รูปทรง* ไม่พึ่ง texture. ทำ **2 แบบไปเทียบกัน**:
-(A) สตั๊ดติดฟันรายจุด, (B) clip/splint พิมพ์รวม.
+> Updated 2026-06-26 | Team 4 | CP-2026-A4
+> This document = **input for the manufacturing/3D-printing side** to make a new marker generation to collect clinic data with
+> Designed to directly fix the failure mode of the flush 2026-06-10 markers
 
 ---
 
-## 1. ทำไมต้องโดมพิมพ์ 3 มิติ (ผูกกับข้อค้นพบจริง)
+## 0. One-line summary
+Print a **hemispherical dome** in dental resin, matte colour contrasting with the tooth, base Ø ~3 mm,
+**encode the ID by a different radius of curvature / dome height per point** → detect with **sphere-fit**
+(`extract_markers_sphere.py`), which reads *geometry*, not texture. Make **2 variants for comparison**:
+(A) per-tooth bonded studs, (B) a combined printed clip/splint.
 
-| ปัญหาเดิม (2026-06-10) | โดมพิมพ์แก้อย่างไร |
+---
+
+## 1. Why 3D-printed domes (tied to the real findings)
+
+| Old problem (2026-06-10) | How the printed dome fixes it |
 |---|---|
-| marker flush มีแต่สี/texture → ฟันล่าง posterior texture เสีย → marker หาย 2/4 → track ไม่ได้ | โดมมี **relief จริง** → ตรวจจาก **รูปทรง** ไม่พึ่ง texture → ปมรีสแกนล่างหายไป |
-| detector เรขาคณิต A0/A1/A2 "ตายสนิท" เพราะ marker ไม่มีความนูน → ไป trigger ปุ่มฟัน | โดม + **sphere-fit gate** = ตัวแยกที่ relief เดิมขาด: cusp ฟัน fit ทรงกลมรัศมีที่คาดไม่ได้ → ถูกตัด |
-| ring center จาก texture ไวต่อมุม/การบัง | **sphere center** เป็นจุด 3D แข็ง กู้ได้จากทุกมุม/บางส่วน (เหตุผลเดียวกับลูกบอล mocap) |
-| black ring ไม่มีสี → แยก arch/ID ยาก | **ขนาดโดม = ID** → ถอด ID จากรูปทรงตรง ๆ ไม่ต้องใช้สี/constellation |
+| flush marker had only colour/texture → lower posterior texture degraded → 2/4 markers lost → can't track | the dome has **real relief** → detect by **geometry**, no texture dependence → the lower-rescan issue disappears |
+| geometric detectors A0/A1/A2 "completely dead" because the marker has no relief → trigger on tooth cusps | dome + **sphere-fit gate** = the discriminator the old relief lacked: a tooth cusp fits a sphere with an unexpected radius → rejected |
+| the ring center from texture is sensitive to angle/occlusion | the **sphere center** is a solid 3D point recoverable from any angle/partial view (same reason as mocap balls) |
+| the black ring has no colour → hard to separate arch/ID | **dome size = ID** → read the ID from geometry directly, no colour/constellation needed |
 
-> 🔑 sphere-fit (route SPH) ถูกเขียน+เทสต์แล้ว (`fit_sphere`, `detect_markers_sphere`, 4 tests) —
-> รอ marker จริงมาเสียบเท่านั้น
+> 🔑 sphere-fit (route SPH) is already written + tested (`fit_sphere`, `detect_markers_sphere`, 4 tests) —
+> just waiting for the real marker to plug in.
 
 ---
 
-## 2. เรขาคณิตของโดม
+## 2. Dome geometry
 
-- **รูปทรง:** ครึ่งทรงกลม/สเฟียริคัลแคป ผิวเรียบต่อเนื่อง
-- **ฐาน (base Ø):** ~3 mm (รัศมี a ≈ 1.5 mm) — เล็กพอให้ footprint อยู่ **ใต้สเกลปุ่มฟัน (~3 mm)**
-  เพื่อให้ band-pass/relief seeding แยกออกจากความโค้งฟันธรรมชาติ
-- **ความสูง (h) = ตัวเข้ารหัส ID:** ความสูงต่างกันต่อจุด → รัศมีความโค้ง R ต่างกัน
-  (สูตรแคป: `R = (a² + h²) / 2h`); sphere-fit คืน R → ถอดเป็น size class
-- **ขอบฐาน:** มี rim ชัด (ขั้นความสูง) ช่วย A2 curvature-rim และทำให้ fit ไม่หลุด
+- **Shape:** a hemisphere / spherical cap, smooth continuous surface
+- **Base (base Ø):** ~3 mm (radius a ≈ 1.5 mm) — small enough that the footprint sits **below the tooth-cusp scale (~3 mm)**
+  so band-pass/relief seeding can separate it from the natural tooth curvature
+- **Height (h) = the ID encoder:** different height per point → different radius of curvature R
+  (cap formula: `R = (a² + h²) / 2h`); sphere-fit returns R → decode into a size class
+- **Base edge:** a clear rim (a height step) helps A2 curvature-rim and keeps the fit from slipping
 
-### ตาราง ID ด้วยขนาด — ชุดที่ finalize แล้ว (ฐาน a = 1.5 mm, Ø3 mm)
-| size class | h (สูงโดม) | R (รัศมีโค้ง) | ไฟล์ STL |
+### ID-by-size table — finalized set (base a = 1.5 mm, Ø3 mm)
+| size class | h (dome height) | R (radius of curvature) | STL file |
 |---|---|---|---|
 | c0 | 0.80 mm | 1.806 mm | `output/markers/dome_c0.stl` |
 | c1 | 0.58 mm | 2.230 mm | `output/markers/dome_c1.stl` |
 | c2 | 0.40 mm | 3.013 mm | `output/markers/dome_c2.stl` |
 | c3 | 0.25 mm | 4.625 mm | `output/markers/dome_c3.stl` |
 
-> ✅ **สร้างจริงแล้ว (2026-06-26)** ใน Blender → export STL ทั้ง 4 + แผ่นรวม `dome_set_plate.stl`;
-> ตรวจอิสระด้วย trimesh: ทุกชิ้น **watertight**, สูง/ฐานตรงเป๊ะ, และ **sphere-fit ถอดรัศมีได้ตรงกับที่ออกแบบ**
-> (ยืนยันว่า route SPH จะอ่าน ID ถูก). Δh = 0.22/0.18/0.15 mm — **ทุกช่วง ≥0.15 mm** (เกณฑ์แยกได้จริง:
-> ห่าง ≥ ~3× ความละเอียดแนวดิ่งสแกนเนอร์) และทุกโดม **สูง ≤0.8 mm** (ไม่กวนการสบ).
-> หลังพิมพ์จริง → วัดรัศมีที่ได้แล้วอัปเดต `SphereConfig.expected_radii_mm` (ตอนนี้ตั้ง default = ชุดนี้แล้ว).
+> ✅ **Actually built (2026-06-26)** in Blender → exported all 4 STL + the combined plate `dome_set_plate.stl`;
+> independently checked with trimesh: every piece is **watertight**, heights/bases exact, and **sphere-fit recovers the radius matching the design**
+> (confirming route SPH will read the ID correctly). Δh = 0.22/0.18/0.15 mm — **every gap ≥0.15 mm** (a genuinely separable criterion:
+> ≥ ~3× the scanner's vertical resolution) and every dome is **≤0.8 mm tall** (doesn't disturb occlusion).
+> After the real print → measure the achieved radii and update `SphereConfig.expected_radii_mm` (the default is now set to this set).
 
-### ทางเลือกที่ robust สุด (แนะนำถ้า 4 ขนาดแยกยาก)
-**ใช้ขนาดแบ่ง arch + ตำแหน่งแยกจุด:** โดมบนทุกตัว R≈2.4, โดมล่างทุกตัว R≈4.0
-(2 ขนาด ห่างกันมาก แยกชัวร์) → **ขนาดบอก arch** (แก้ปมแยกบน/ล่างไร้สีได้สะอาด),
-ส่วนภายใน arch ใช้ constellation/ตำแหน่งเดิม (`match_by_geometry`). ลดจำนวน class ที่ต้องแยกเหลือ 2.
+### The most robust option (recommended if 4 sizes are hard to separate)
+**Use size to split arches + position to split points:** every upper dome R≈2.4, every lower dome R≈4.0
+(2 sizes, far apart, clearly separable) → **size tells the arch** (cleanly solves colourless upper/lower separation),
+while within an arch use the existing constellation/position (`match_by_geometry`). Reduces the number of classes to separate to 2.
 
 ---
 
-## 3. สี + วัสดุ (แบ่งหน้าที่ cue ตามอุปกรณ์)
+## 3. Colour + material (split cue duties by device)
 
-- **สี:** matte ตัดกับฟัน (ฟ้า/เขียวเข้ม) — เพื่อให้ **วิดีโอ iPhone จับด้วยสี** (relief เล็กเกินจับใน depth ระยะ 20–30 cm) และให้ M1+SPH ยิงพร้อมกัน → **fusion C1 ได้ 2 cues**
-- **วัสดุ:** เรซินทันตกรรม **biocompatible** (SLA/DLP, ความละเอียด ~50 µm พอกับ feature ระดับ mm)
-- **ผิว:** ด้าน ไม่เงา (กันแสงสะท้อนแบบเดียวกับปัญหา texture เดิม)
+- **Colour:** matte, contrasting with the tooth (dark blue/green) — so the **iPhone video can catch it by colour** (the relief is too small to catch in depth at 20–30 cm range) and so M1+SPH fire together → **fusion C1 gets 2 cues**
+- **Material:** **biocompatible** dental resin (SLA/DLP, ~50 µm resolution, sufficient for mm-scale features)
+- **Surface:** matte, non-glossy (avoids reflections, same issue as the old texture problem)
 
-**แบ่งหน้าที่:**
-| อุปกรณ์ | cue หลัก | ได้อะไร |
+**Cue split:**
+| Device | primary cue | what it gives |
 |---|---|---|
-| IntraOral scan (<100 µm) | **relief → sphere-fit (SPH)** | ตำแหน่ง 3D + ID ในกรอบฟัน, ไม่พึ่ง texture |
-| วิดีโอ iPhone (depth ~1 mm) | **สี (M1/ring)** | ตรวจต่อเฟรม → back-project |
+| IntraOral scan (<100 µm) | **relief → sphere-fit (SPH)** | 3D position + ID in the dental frame, no texture dependence |
+| iPhone video (depth ~1 mm) | **colour (M1/ring)** | per-frame detection → back-project |
 
 ---
 
-## 4. สอง variant การยึด (ทำทั้งคู่ไปเทียบ)
+## 4. Two attachment variants (do both for comparison)
 
-**A) สตั๊ดติดฟันรายจุด (Pattern 1.5 — ใกล้ workflow เดิมสุด)**
-- พิมพ์โดมเล็ก ๆ มีฐานแบน → bond ผิว **buccal** ด้วยกาวทันตกรรม, ≥4/arch กระจาย ไม่ collinear
-- เลี่ยงด้านสบ (occlusal), ความสูง ≤ ~0.8 mm ไม่กวนการสบ
-- *ข้อดี:* ใช้ pipeline P1 ได้ทันที, marker เล็ก *ข้อเสีย:* bond หลายจุด, ต้องถอดทีละจุด
+**A) Per-tooth bonded studs (Pattern 1.5 — closest to the original workflow)**
+- Print small domes with a flat base → bond to the **buccal** surface with dental adhesive, ≥4/arch, spread out, not collinear
+- Avoid the occlusal surface, height ≤ ~0.8 mm so it doesn't disturb occlusion
+- *Pros:* works with the P1 pipeline immediately, markers are small *Cons:* many bond points, must remove one at a time
 
-**B) clip/splint พิมพ์รวม (ตรงกับ Pattern 2)**
-- พิมพ์ตัวครอบ (clutch) ที่มีโดมในตัว สวม-ถอดเดียว, ไม่ต้อง bond ฟัน
-- โครงเดียวกับ `pattern2_carrier_spec.md` (แต่ marker เป็น **โดม relief** แทน/เสริม ArUco)
-- ต้องคง **non-coplanar** ตามสเปก P2 (โดมต่างความสูงช่วยให้ไม่ระนาบเดียวอยู่แล้ว)
-- *ข้อดี:* สวมเดียว ไม่ทำลายฟัน, รวม marker หลายจุดแม่นจาก CAD *ข้อเสีย:* ต้องสแกน/พิมพ์ clip พอดีปาก
+**B) Combined printed clip/splint (matches Pattern 2)**
+- Print a clutch with domes built in, one-piece on/off, no tooth bonding
+- Same frame as `pattern2_carrier_spec.md` (but the markers are **relief domes** instead of/in addition to ArUco)
+- Must keep **non-coplanar** per the P2 spec (domes of different heights already help avoid a single plane)
+- *Pros:* single seating, no tooth damage, combines many markers accurately from CAD *Cons:* must scan/print a clip that fits the mouth
 
-> เก็บข้อมูลทั้ง A และ B กับคนเดียวกัน → เทียบความแม่น/ความสะดวก/recall ตรง ๆ (นโยบาย "เก็บทุกวิธีเทียบ")
-
----
-
-## 5. ป้อนกลับเข้า pipeline
-
-1. **วัด layout จริงหลังพิมพ์** (CAD/CMM/สแกน): จุดศูนย์กลางโดม (mm) + **รัศมีความโค้ง R จริงต่อจุด**
-2. ตั้ง `SphereConfig.expected_radii_mm` = ชุด R ที่วัดได้, `radius_tol_mm` ให้ครอบ tolerance การพิมพ์
-3. รัน `detect_markers_sphere` บนสแกน → `dental_markers.json` (schema เดิม) → เข้า `jaw_tracker`/`run_pipeline` ปกติ
-   - label มาจาก size class (`U1..`/`L1..`) — ID จากเรขาคณิต พอสคงเดิมทุกสแกน
-4. วิดีโอใช้ detector สี (M1/ring) ตามเดิม; fusion C1 รวม SPH(สแกน)×สี เพิ่ม confidence
+> Collect data for both A and B on the same person → directly compare accuracy/convenience/recall ("keep everything for comparison" policy)
 
 ---
 
-## 6. Checklist ก่อนพิมพ์/ตรวจรับ
-- [ ] เรซิน biocompatible, ผิวด้าน, สีตัดกับฟัน
-- [ ] ฐาน Ø ~3 mm (a≈1.5), footprint ใต้สเกลปุ่มฟัน
-- [ ] ≥4 โดม/arch, กระจาย ไม่ collinear, ความสูง ≤0.8 mm (variant A ไม่กวนการสบ)
-- [ ] **ขนาด/ความสูงต่อ class ห่างพอแยกได้บนสแกนเนอร์จริง (Δh ≥ ~0.15 mm)** — ทดสอบสแกน 1 ชิ้นก่อนผลิตจริง
-- [ ] (B) clip rigid สวม-ถอดซ้ำตำแหน่งเดิม, โดม non-coplanar
-- [ ] วัด layout + R จริง → `dental_markers.json` + ตั้ง `expected_radii_mm`
-- [ ] เกณฑ์ผ่าน: `detect_markers_sphere` คืน ≥3 (เป้า 4)/arch, fit residual เล็ก, ID ไม่ชนกัน
+## 5. Feeding back into the pipeline
+
+1. **Measure the real layout after printing** (CAD/CMM/scan): dome center points (mm) + **the real radius of curvature R per point**
+2. Set `SphereConfig.expected_radii_mm` = the measured R set, `radius_tol_mm` to cover print tolerance
+3. Run `detect_markers_sphere` on the scan → `dental_markers.json` (same schema) → into `jaw_tracker`/`run_pipeline` as usual
+   - labels come from the size class (`U1..`/`L1..`) — the ID is geometric, consistent across every scan
+4. The video uses the colour detector (M1/ring) as before; fusion C1 combines SPH(scan)×colour for extra confidence
 
 ---
 
-## 7. สิ่งที่ปลดล็อก / ข้อจำกัด
+## 6. Pre-print / acceptance checklist
+- [ ] biocompatible resin, matte surface, colour contrasting with the tooth
+- [ ] base Ø ~3 mm (a≈1.5), footprint below the tooth-cusp scale
+- [ ] ≥4 domes/arch, spread out, not collinear, height ≤0.8 mm (variant A doesn't disturb occlusion)
+- [ ] **size/height per class far enough apart to separate on the real scanner (Δh ≥ ~0.15 mm)** — test-scan one piece before mass production
+- [ ] (B) clip rigid, re-seats in the same position, domes non-coplanar
+- [ ] measure the real layout + R → `dental_markers.json` + set `expected_radii_mm`
+- [ ] pass criterion: `detect_markers_sphere` returns ≥3 (target 4)/arch, small fit residual, IDs don't collide
 
-**ปลดล็อก:** detector A0/A1/A2 กลับมาใช้ได้ + route SPH ใหม่ (sphere-fit, ID ด้วยขนาด) +
-**ไม่ต้องรีสแกนล่างเพื่อ marker** (อ่านรูปทรง) + แยก arch ไร้สีได้ด้วยขนาด.
-**ข้อจำกัด:** ฝั่งวิดีโอ TrueDepth ยังพึ่งสี (relief เล็กเกินจับใน depth) → ไม่ใช่ markerless จริงฝั่งวิดีโอ;
-ต้องทดสอบ bonding/การพิมพ์/การแยกขนาดกับของจริง (ดู §6).
+---
 
-> เกี่ยวข้อง: `extract_markers_sphere.py`, `docs/pattern2_carrier_spec.md`, `docs/marker_detection_methods.md`,
-> `docs/clinic_data_collection.md` (เพิ่มรายการ "ผลิต marker พิมพ์ 3D" เข้าชุดเก็บข้อมูล)
+## 7. What it unlocks / limitations
+
+**Unlocks:** detectors A0/A1/A2 become usable again + the new route SPH (sphere-fit, ID by size) +
+**no lower rescan for markers** (reads geometry) + colourless arch separation by size.
+**Limitations:** the TrueDepth video side still relies on colour (the relief is too small to catch in depth) → not truly markerless on the video side;
+must test bonding/printing/size separation on real parts (see §6).
+
+> Related: `extract_markers_sphere.py`, `docs/pattern2_carrier_spec.md`, `docs/marker_detection_methods.md`,
+> `docs/clinic_data_collection.md` (add a "manufacture 3D-printed markers" item to the collection set)

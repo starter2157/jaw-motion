@@ -1,93 +1,93 @@
 # Plan — JawMotion (Marker & Markerless Jaw Motion Tracking)
 
-> อัปเดต 2026-07-06 | **Team 4** | รหัสโครงการ CP-2026-A4
-> repo `jaw-motion` — โฟกัสเดียว: **ติดตามการเคลื่อนไหวขากรรไกร** (ส่วน CG-Soup/ใบหน้า ถูกแยกออกไปแล้ว)
-> block diagram เต็ม: `docs/ARCHITECTURE.md`
+> Updated 2026-07-06 | **Team 4** | project code CP-2026-A4
+> repo `jaw-motion` — single focus: **jaw motion tracking** (the CG-Soup/face part has been split out)
+> full block diagram: `docs/ARCHITECTURE.md`
 
 ---
 
-## ขอบเขต
+## Scope
 
-สร้างข้อมูล **การเคลื่อนไหวขากรรไกร 6DOF** (ล่างเทียบบน) จาก **IntraOral scan + iPhone TrueDepth**
-→ **การแสดงผล JawMotion** (คล้าย MetiSmile/Modjaw) โดยทำงานอัตโนมัติทั้งหมด (drop ไฟล์ → คำสั่งเดียว → ผล)
+Produce **6DOF jaw motion** data (lower relative to upper) from an **IntraOral scan + iPhone TrueDepth**
+→ a **JawMotion visualization** (similar to MetiSmile/Modjaw), running fully automatically (drop the files → one command → result).
 
-**หลักการ:** Marker-Based (แบบ 1/2) ไม่ใช้ FreeMoCap/landmarks · IntraOral scan = ground-truth + absolute scale ·
-ขากรรไกรล่าง = ส่วนที่เคลื่อน ต้องมี ≥3 marker/arch สำหรับ SVD
+**Principles:** Marker-Based (approach 1/2), no FreeMoCap/landmarks · IntraOral scan = ground-truth + absolute scale ·
+the lower jaw = the part that moves, needs ≥3 markers/arch for SVD.
 
-## ⚠️ Marker Protocol (แบบ 1 — บังคับทุก session)
-1. ติด Fiducial markers บนฟันบน+ล่าง
-2. Intraoral Scan **ขณะ marker ติดอยู่** → ได้ตำแหน่ง 3D ในกรอบฟัน
-3. ตรวจว่า marker ครบใน scan → ขาดต้องสแกนใหม่
-4. iPhone TrueDepth บันทึกการเคลื่อนไหว
-5. ถอด marker ได้หลังยืนยันข้อ 2–4 เท่านั้น
+## ⚠️ Marker Protocol (approach 1 — mandatory every session)
+1. Attach fiducial markers to the upper + lower teeth
+2. IntraOral scan **while the markers are attached** → gives 3D positions in the dental frame
+3. Verify all markers are present in the scan → if missing, rescan
+4. iPhone TrueDepth records the motion
+5. Remove the markers only after steps 2–4 are confirmed
 
 ---
 
-## 3 รูปแบบ + สถานะโค้ด (ปัจจุบัน)
+## 3 approaches + code status (current)
 
-| # | รูปแบบ | สถานะ |
+| # | Approach | Status |
 |---|---|---|
-| **1** | Marker **ติดฟัน** | 🟢 detector ครบ 6 route (สี M1 / relief A0-A2 / panorama B1 / fusion C1 / sphere-fit SPH). ข้อมูลจริง: บน **4/4**, ล่าง **2/2** (texture ล่างเสีย → รอรีสแกน). ดู `docs/pattern1_remaining.md`, `docs/marker_detection_methods.md` |
-| **2** | Marker **ไม่ติดฟัน** (carrier) | 🟢 ArUco detector + **RGB-only PnP** (`carrier_pose.py`) + **carrier→dental** (`carrier_registration.py`) + สเปก carrier. ดู `docs/pattern2_remaining.md`, `docs/pattern2_carrier_spec.md` |
-| **3** | **Markerless** | 🟢 **Depth-ICP** ครบเส้น (`markerless_icp.py` + `depth_cloud.py` + wire `--track-mode markerless`). ใช้รูปทรงฟัน ไม่พึ่ง texture → เลี่ยงปม lower scan. ดู `docs/pattern3_remaining.md` |
+| **1** | Marker **on the teeth** | 🟢 detectors complete, 6 routes (colour M1 / relief A0-A2 / panorama B1 / fusion C1 / sphere-fit SPH). Real data: upper **4/4**, lower **2/2** (lower texture degraded → awaiting rescan). See `docs/pattern1_remaining.md`, `docs/marker_detection_methods.md` |
+| **2** | Marker **off the teeth** (carrier) | 🟢 ArUco detector + **RGB-only PnP** (`carrier_pose.py`) + **carrier→dental** (`carrier_registration.py`) + carrier spec. See `docs/pattern2_remaining.md`, `docs/pattern2_carrier_spec.md` |
+| **3** | **Markerless** | 🟢 **Depth-ICP** end-to-end (`markerless_icp.py` + `depth_cloud.py` + wiring `--track-mode markerless`). Uses tooth geometry, no texture dependence → sidesteps the lower-scan issue. See `docs/pattern3_remaining.md` |
 
-**เทสต์รวม 80 ผ่าน** (`cd JawTrack && python -m pytest tests/ -q`) — synthetic ground-truth ทั้ง 3 รูปแบบ
+**80 tests pass in total** (`cd JawTrack && python -m pytest tests/ -q`) — synthetic ground-truth for all 3 approaches.
 
-### ข้อมูลจริงชุดแรก (`data/IntraOral_JawTrack/`, 2026-06-10)
-`2026-06-10_100_591-{Upper,Lower}Jaw.ply` + `.ply.png` — หน่วย **mm**, สีอยู่ใน **texture PNG**,
-marker = **วงแหวนสีเข้ม** (ไม่ใช่จุดสีอิ่ม). 🔴 ฟันล่าง posterior texture เสีย → เจอ 2 marker → **ต้องรีสแกน**สำหรับแบบ 1
-
----
-
-## งานออกแบบ marker/carrier พิมพ์ 3D (คู่ขนาน)
-
-- **โดมพิมพ์ 3D + route SPH** — id จากขนาด, detected ด้วย sphere-fit; STL 4 ขนาดใน `output/markers/` (`docs/printed_marker_spec.md`)
-- **Carrier ถอดได้ (extraoral marker frame)** — non-coplanar เพื่อ RGB PnP ไม่ ambiguous; ผลจำลอง **0.22°/0.35mm ที่ฟัน** เข้าเป้า (`docs/pattern2_carrier_spec.md` §A)
-- **Clip แนบฟันจริง** — `tools/make_conforming_clip.py` (voxel blockout+offset+shell) → `output/markers/clip_front_conforming.stl`
-- **Lower carrier ชิ้นเดียว** — `tools/make_lower_carrier.py` รวม clip+arm+marker plate (manifold union) → พร้อมพิมพ์
-- **แอปเก็บข้อมูล iPhone** — `JawTrackCapture/` (build + ถ่ายจริง + validator ผ่าน)
+### First real-data set (`data/IntraOral_JawTrack/`, 2026-06-10)
+`2026-06-10_100_591-{Upper,Lower}Jaw.ply` + `.ply.png` — units in **mm**, colour lives in the **texture PNG**,
+markers = **dark rings** (not saturated dots). 🔴 The lower posterior tooth texture is degraded → only 2 markers found → **rescan required** for approach 1.
 
 ---
 
-## 🔴 กำแพงข้อมูลจริง (สิ่งที่ค้างทุกแบบบรรจบกัน)
+## 3D-printed marker/carrier design work (in parallel)
 
-โค้ดทั้ง 3 รูปแบบ**เดินถึงกำแพงเดียวกัน** — ต้องการ **วิดีโอ iPhone TrueDepth จริง** (+ รีสแกนล่างสำหรับแบบ 1)
-รายละเอียดชุดข้อมูล D1–D8 + วิธีเก็บ: **`docs/clinic_data_collection.md`**
+- **3D-printed dome + route SPH** — id by size, detected by sphere-fit; 4-size STL in `output/markers/` (`docs/printed_marker_spec.md`)
+- **Removable carrier (extraoral marker frame)** — non-coplanar so RGB PnP is unambiguous; simulation result **0.22°/0.35mm at the teeth**, meets target (`docs/pattern2_carrier_spec.md` §A)
+- **Real tooth-conforming clip** — `tools/make_conforming_clip.py` (voxel blockout+offset+shell) → `output/markers/clip_front_conforming.stl`
+- **Single-piece lower carrier** — `tools/make_lower_carrier.py` fuses clip+arm+marker plate (manifold union) → print-ready
+- **iPhone capture app** — `JawTrackCapture/` (builds + captures for real + validator passes)
 
-| บล็อก | จำเป็นต่อ | สถานะ |
+---
+
+## 🔴 Real-data wall (where every approach's remaining work converges)
+
+All 3 approaches **reach the same wall** — they need a **real iPhone TrueDepth video** (+ a lower-arch rescan for approach 1).
+Details of data sets D1–D8 + how to collect them: **`docs/clinic_data_collection.md`**
+
+| Block | Needed for | Status |
 |---|---|---|
-| รีสแกนล่าง ≥3 marker | แบบ 1 (SVD ล่าง) | 🔴 ต้องนัด |
-| วิดีโอ TrueDepth จริงขณะขยับขากรรไกร | ทุกแบบ end-to-end + smoothing | 🟡 แอปพร้อม, คลิปทดสอบผ่าน, รอคลิปคลินิก |
-| พิมพ์ carrier/โดม + ArUco | แบบ 2 ฮาร์ดแวร์ | ⬜ STL พร้อม ยังไม่พิมพ์ |
+| Lower-arch rescan ≥3 markers | approach 1 (lower SVD) | 🔴 needs scheduling |
+| Real TrueDepth video during jaw movement | every approach end-to-end + smoothing | 🟡 app ready, test clip passes, awaiting clinic clip |
+| Print carrier/dome + ArUco | approach 2 hardware | ⬜ STL ready, not yet printed |
 
 ---
 
-## แผนสัปดาห์นี้ (ยังเข้าคลินิกไม่ได้ → ทำให้วันคลินิกพลาดไม่ได้)
+## This week's plan (clinic access not yet available → can't afford to waste the clinic day)
 
-1. ✅ **แอปเก็บข้อมูล iPhone** — เขียน+build+ถ่ายจริง+validator ผ่าน (`JawTrackCapture/`, `JawTrack/validate_capture.py`)
-2. ⬜ **Bench test end-to-end** — พิมพ์โมเดลฟัน+carrier → ถ่ายด้วยแอป → รัน pipeline เต็มเส้น (ปลดความเสี่ยง "ไม่เคยรันจริง")
-3. ✅ **สคริปต์ conforming-clip** (`tools/make_conforming_clip.py`) + **lower carrier ชิ้นเดียว** (`tools/make_lower_carrier.py`)
-4. ⬜ **ขาตัวบน** (คาดหัว/พิงดั้ง แบบ Modjaw) + เช็กบน-ล่างไม่ชนตอนอ้า
-5. ⬜ **ส่งสคริปต์นำเสนออาจารย์** (`docs/track_b_progress_script_th.md`) — ถามวัสดุ/วิธียึด/ความหนา clip ที่ปลอดภัย
-
----
-
-## ที่ยังเหลือ (หลังได้ข้อมูลจริง)
-
-- รัน end-to-end กับวิดีโอจริง → วัดความแม่นเทียบเป้า **RMSE ≤ 0.5 mm, ≥30 fps**
-- งาน **smoothing/robustness** (P2-4/P3-4) — ได้ผลดีสุดบน depth จริง noisy
-- Ring detector ฝั่งวิดีโอ (แบบ 1, marker ไร้สี) — รอวิดีโอ
-- ทดสอบอาสาสมัคร ≥10 คน
+1. ✅ **iPhone capture app** — written + built + captured for real + validator passes (`JawTrackCapture/`, `JawTrack/validate_capture.py`)
+2. ⬜ **Bench test end-to-end** — print a tooth model + carrier → capture with the app → run the full pipeline (retire the "never actually run" risk)
+3. ✅ **Conforming-clip script** (`tools/make_conforming_clip.py`) + **single-piece lower carrier** (`tools/make_lower_carrier.py`)
+4. ⬜ **Upper-jaw mount** (head strap / nose-bridge rest, Modjaw-style) + check upper-lower don't collide when opening
+5. ⬜ **Send the presentation script to the professor** (`docs/track_b_progress_script.md`) — ask about material / attachment method / safe clip thickness
 
 ---
 
-## ความเสี่ยง
+## Remaining (after obtaining real data)
 
-| ความเสี่ยง | รับมือ |
+- Run end-to-end with the real video → measure accuracy against the target **RMSE ≤ 0.5 mm, ≥30 fps**
+- **Smoothing/robustness** work (P2-4/P3-4) — best evaluated on real noisy depth
+- Video-side ring detector (approach 1, colourless markers) — awaiting video
+- Volunteer test ≥10 subjects
+
+---
+
+## Risks
+
+| Risk | Mitigation |
 |---|---|
-| **ยังไม่เคยรัน end-to-end กับวิดีโอจริง** (ตัวเลขความแม่นมาจาก simulation) | bench test ด้วยของพิมพ์ + คลิปแรกให้เร็ว |
-| ฟันล่าง marker <3 (แบบ 1) | รีสแกน หรือใช้แบบ 3 (markerless ไม่พึ่ง marker) |
-| iPhone จับ marker ในปากไม่ได้ (depth หลุดในช่องปาก) | marker อยู่**นอกปาก** (carrier) — ยืนยันจาก depth จริงแล้ว |
-| clip ฟันหน้าจุดเดียวไม่หนึบ | เผื่อ undercut/กาว; หรือกลับไป bilateral (เก็บดีไซน์ไว้) |
-| การเก็บข้อมูลคลินิกล่าช้า = คอขวด | เตรียมทุกอย่างให้พร้อมก่อน, ถ่ายรอบเดียวครบ D1–D8 |
-| PDPA | เข้ารหัส + ลบข้อมูลดิบหลังประมวลผล |
+| **Never run end-to-end with a real video** (accuracy numbers come from simulation) | bench test with printed parts + get the first clip quickly |
+| Lower teeth have <3 markers (approach 1) | rescan, or use approach 3 (markerless, no marker dependence) |
+| iPhone can't capture in-mouth markers (depth drops out inside the mouth) | markers stay **outside the mouth** (carrier) — confirmed from real depth |
+| Single front-tooth clip isn't grippy enough | allow undercut/adhesive; or fall back to bilateral (design kept) |
+| Delayed clinic data collection = bottleneck | prepare everything beforehand, capture all of D1–D8 in one go |
+| PDPA | encrypt + delete raw data after processing |

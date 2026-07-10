@@ -1,68 +1,68 @@
-# JawTrack — Pattern 2: สเปก carrier / ArUco-board ที่แนะนำ (P2-3)
+# JawTrack — Pattern 2: recommended carrier / ArUco-board spec (P2-3)
 
-> อัปเดต 2026-06-26 | Team 4 | CP-2026-A4
-> เอกสารนี้คือ **input ให้ฝั่ง hardware/การผลิต** — แปลงข้อค้นพบจากโค้ด (P2-1, P2-2)
-> เป็นข้อกำหนดทางกายภาพที่ผลิตได้จริง แล้วป้อนกลับเข้า pipeline ผ่าน `carrier_markers.json`
-> (schema เดียวกับ `carrier_markers.example.json`)
-
----
-
-## 0. สรุปสั้น (ถ้าอ่านบรรทัดเดียว)
-carrier 2 ชิ้น (บน/ล่าง), แต่ละชิ้นติด ArUco **DICT_4X4_50 อย่างน้อย 4 ตัว/arch**,
-ขนาด marker **6–8 mm**, ID ไม่ซ้ำข้าม arch, และ **marker ต้องไม่อยู่ระนาบเดียวกัน
-(กระจายตามแกนลึก ≥ 4 mm)** — เพราะ RGB-only PnP ของชุด marker ระนาบเดียวจะ flip ได้
+> Updated 2026-06-26 | Team 4 | CP-2026-A4
+> This document is the **input for the hardware/manufacturing side** — it converts the findings from the code (P2-1, P2-2)
+> into physical, manufacturable requirements, which then feed back into the pipeline via `carrier_markers.json`
+> (same schema as `carrier_markers.example.json`)
 
 ---
 
-## 1. ทำไมต้องเป็นแบบนี้ (ผูกกับโค้ดที่ทำแล้ว)
+## 0. TL;DR (if you read one line)
+Two carriers (upper/lower), each with **at least 4 ArUco DICT_4X4_50 markers per arch**,
+marker size **6–8 mm**, IDs unique across arches, and the **markers must not be coplanar
+(spread along the depth axis ≥ 4 mm)** — because RGB-only PnP of a coplanar marker set can flip.
 
-| ข้อกำหนด | มาจากไหน | ถ้าไม่ทำตามจะเกิดอะไร |
+---
+
+## 1. Why it has to be this way (tied to the implemented code)
+
+| Requirement | Where it comes from | What breaks if you ignore it |
 |---|---|---|
-| **ID ไม่ซ้ำ** ต่อ marker | `marker_detector_aruco.py` ใช้ id เป็น label โดยตรง (ไม่มี relabel) | ถ้า id ซ้ำ → จับคู่ marker↔arch ผิด → pose เพี้ยน |
-| **≥ 3 marker เห็นพร้อมกัน/arch** | `MIN_MARKERS_PER_ARCH=3`, PnP ต้องการ ≥3 จุด | เฟรมที่เห็น <3 จะถูกข้าม → ช่วงนั้นหาย |
-| **marker กระจายแกนลึก (non-coplanar)** | P2-1: planar-PnP flip ambiguity | pose สลับหน้า/หลัง ~สุ่ม → jaw motion กระโดด |
-| **layout วัดจริงเป็น mm** | `carrier_markers.json` ป้อน `solve_pose_pnp` เป็น object points | ผิดสเกล/ผิดตำแหน่ง → reprojection error สูง, pose bias |
-| **พื้นผิวด้าน ไม่สะท้อน** | ArUco ต้องการขอบดำ-ขาวคมชัด | แสงสะท้อน enamel/เรซินเงา → ตรวจไม่เจอ (ปัญหาเดียวกับ Pattern 1 texture) |
+| **Unique ID** per marker | `marker_detector_aruco.py` uses the id directly as the label (no relabel) | duplicate ids → wrong marker↔arch pairing → distorted pose |
+| **≥ 3 markers visible simultaneously/arch** | `MIN_MARKERS_PER_ARCH=3`, PnP needs ≥3 points | frames seeing <3 are skipped → that segment is lost |
+| **markers span the depth axis (non-coplanar)** | P2-1: planar-PnP flip ambiguity | pose flips front/back ~randomly → jaw motion jumps |
+| **layout measured in real mm** | `carrier_markers.json` feeds `solve_pose_pnp` as object points | wrong scale/position → high reprojection error, pose bias |
+| **matte, non-reflective surface** | ArUco needs sharp black-white edges | reflective enamel/glossy resin → detection fails (same problem as Pattern 1 texture) |
 
-> 🔑 ข้อ 3 คือหัวใจ — เป็นเหตุผลที่ carrier **ไม่ควรเป็นแผ่นแบนแผ่นเดียว**
+> 🔑 Item 3 is the heart of it — it's why the carrier **should not be a single flat plate**.
 
 ---
 
-## 2. สเปกที่แนะนำ
+## 2. Recommended spec
 
 ### 2.1 ArUco dictionary & ID
-- **Dictionary:** `DICT_4X4_50` (ตรงกับ `ArucoConfig` default; 4×4 = ทนต่อความละเอียดต่ำ/เบลอจากการเคลื่อนไหวได้ดีกว่า 5×5/6×6 ที่ระยะถ่ายในปาก)
-- **ช่วง ID:**
-  - บน (maxilla): `0, 1, 2, 3` (`upper_ids`)
-  - ล่าง (mandible): `10, 11, 12, 13` (`lower_ids`)
-  - เว้นช่วงห่าง → กันสับสนเวลาดีบั๊ก, เผื่อเพิ่ม marker ที่ 4→6 ภายหลัง
-- **จำนวน:** **4 ตัว/arch** (ไม่ใช่ 3) — ให้เหลือ redundancy 1 ตัวเมื่อถูกบัง (ลิ้น/น้ำลาย/มุมกล้อง) ยังคงเหลือ ≥3
+- **Dictionary:** `DICT_4X4_50` (matches the `ArucoConfig` default; 4×4 tolerates low resolution / motion blur better than 5×5/6×6 at in-mouth capture distances)
+- **ID ranges:**
+  - upper (maxilla): `0, 1, 2, 3` (`upper_ids`)
+  - lower (mandible): `10, 11, 12, 13` (`lower_ids`)
+  - leave a gap → avoids confusion when debugging, room to grow markers from 4→6 later
+- **Count:** **4 per arch** (not 3) — leaves 1 redundant marker when one is occluded (tongue/saliva/camera angle) while keeping ≥3
 
-### 2.2 ขนาดทางกายภาพ
-- **ขนาด marker (ขอบนอกสีดำ):** **6–8 mm** ต่อด้าน
-  - เล็กกว่า 6 mm → ที่ระยะ ~150–250 mm ในปาก พิกเซลน้อยเกินไป corner refine ไม่นิ่ง
-  - ใหญ่กว่า 8 mm → เปลืองพื้นที่ carrier, บังฟัน/รบกวนการสบ
-- **ขอบขาว (quiet zone):** ≥ 1 module รอบ marker (≈ขนาด 1 ช่องของ 4×4 grid)
-- **ระยะห่างระหว่าง marker:** ≥ 3 mm ขอบถึงขอบ
+### 2.2 Physical size
+- **Marker size (outer black border):** **6–8 mm** per side
+  - smaller than 6 mm → at ~150–250 mm in the mouth, too few pixels, corner refinement is unstable
+  - larger than 8 mm → wastes carrier space, blocks teeth / disturbs occlusion
+- **Quiet zone (white border):** ≥ 1 module around the marker (≈ the size of one cell of the 4×4 grid)
+- **Spacing between markers:** ≥ 3 mm edge to edge
 
-### 2.3 การจัดวางเชิงเรขาคณิต (สำคัญสุด)
-- **กระจายแกนลึก (z-spread) ≥ 4 mm** ระหว่าง marker ภายใน arch เดียวกัน
-  - ทำได้โดย: ติดบนผิวโค้ง / ขั้นบันได (stepped) / posts สั้น ๆ ต่างความสูง — **ห้ามวางทั้งหมดบนระนาบแบนเดียว**
-  - 4 mm คือขั้นต่ำที่ทดสอบแล้วแก้ flip ได้ (test ใช้ ±9 mm เผื่อ margin)
-- **กระจายเชิงมุม:** อย่าวาง marker เรียงเป็นเส้นตรง — ให้คลุมพื้นที่ 2 มิติ (กัน 3-จุด collinear ที่ PnP degenerate)
-- **อยู่ในกรวยมองเห็นของกล้องพร้อมกัน** ตลอดช่วงอ้า-หุบ-ยื่น-เยื้อง (ทดสอบ field of view ก่อนพิมพ์จริง)
+### 2.3 Geometric layout (most important)
+- **Depth spread (z-spread) ≥ 4 mm** between markers within the same arch
+  - achieve it by: mounting on a curved surface / stepped / short posts of varying height — **never place them all on a single flat plane**
+  - 4 mm is the tested minimum that fixes the flip (the test uses ±9 mm for margin)
+- **Angular spread:** don't line the markers up in a straight line — cover a 2D area (avoids a degenerate 3-point collinear PnP)
+- **All within the camera's view cone simultaneously** throughout open-close-protrude-lateral (test the field of view before printing for real)
 
-### 2.4 วัสดุ & การยึด
-- **พื้นผิว:** เรซินด้าน/พิมพ์ฉลากด้าน (matte) — กันสะท้อน; ขอบดำต้องคอนทราสต์สูงกับพื้นขาว
-- **carrier body:** splint/clutch แข็ง (rigid) — **ห้ามขยับสัมพัทธ์กับฟันระหว่างถ่าย** (PnP สมมติ rigid)
-- **การยึดฟัน:** clutch สบฟัน + วัสดุพิมพ์ (bite registration) หรือ clip; ต้องถอด-ใส่ซ้ำได้ตำแหน่งเดิม
-- **บน/ล่างแยกชิ้น** ยึดคนละขากรรไกร (บน=maxilla นิ่ง, ล่าง=mandible เคลื่อน)
+### 2.4 Material & attachment
+- **Surface:** matte resin / matte-printed labels — anti-glare; the black border must contrast strongly with the white background
+- **Carrier body:** rigid splint/clutch — **must not move relative to the teeth during capture** (PnP assumes rigidity)
+- **Tooth attachment:** an occlusal clutch + impression material (bite registration) or a clip; must be removable and re-seat in the same position
+- **Separate upper/lower pieces** anchored to each jaw (upper=maxilla, stationary; lower=mandible, moving)
 
 ---
 
-## 3. การส่งค่ากลับเข้า pipeline
+## 3. Feeding values back into the pipeline
 
-หลังผลิต/ติด marker จริง → **วัด layout** (จาก CAD ที่ออกแบบ หรือสแกน/CMM) แล้วเขียน `carrier_markers.json`:
+After manufacturing/attaching the real markers → **measure the layout** (from the designed CAD, or a scan/CMM) then write `carrier_markers.json`:
 
 ```json
 {
@@ -70,86 +70,86 @@ carrier 2 ชิ้น (บน/ล่าง), แต่ละชิ้นติ�
   "lower": { "10": [x,y,z], "11": [x,y,z], "12": [x,y,z], "13": [x,y,z] }
 }
 ```
-- หน่วย **mm**, ใช้ **จุดศูนย์กลาง marker**
-- เฟรมพิกัด: ถ้าวัดจาก CAD ของ carrier → เป็น "carrier frame" → ต้องทำ **P2-2 carrier→dental registration** (สแกน carrier-on-teeth) เพื่อ map เข้ากรอบฟัน
-- ถ้าวัด layout ได้จากสแกน carrier-ขณะสวมบนฟันโดยตรง → อยู่ในกรอบฟันแล้ว → registration = identity (ข้าม P2-2)
+- units **mm**, use the **marker center point**
+- coordinate frame: if measured from the carrier CAD → it's the "carrier frame" → you must do **P2-2 carrier→dental registration** (scan carrier-on-teeth) to map into the dental frame
+- if the layout is measured from a scan of the carrier worn on the teeth directly → it's already in the dental frame → registration = identity (skip P2-2)
 
-> ค่า z ใน JSON ที่ **ไม่เท่ากันทุกตัว** = หลักฐานว่าทำตามข้อ 2.3 (non-coplanar) แล้ว
-
----
-
-## 4. Checklist ก่อนผลิตจริง
-- [ ] ArUco DICT_4X4_50, ID ตรง `upper_ids`/`lower_ids`, ไม่ซ้ำข้าม arch
-- [ ] ≥ 4 marker/arch, ขนาด 6–8 mm, quiet zone ≥1 module
-- [ ] z-spread ≥ 4 mm ภายใน arch (ไม่ระนาบเดียว) — **ข้อนี้พลาดไม่ได้**
-- [ ] ไม่มี 3 marker collinear
-- [ ] พื้นผิวด้าน คอนทราสต์สูง
-- [ ] carrier rigid, ยึดฟันแน่น ถอด-ใส่ซ้ำตำแหน่งเดิมได้
-- [ ] ทุก marker อยู่ใน FOV กล้องตลอดช่วงเคลื่อนไหวเป้าหมาย
-- [ ] วัด layout จริง → `carrier_markers.json` (mm, จุดศูนย์กลาง)
+> z values in the JSON that are **not all equal** = evidence you followed item 2.3 (non-coplanar).
 
 ---
 
-## 5. หมายเหตุการตรวจรับ (เชื่อมข้อมูลคลินิก — เว้นไว้รวบทีเดียว)
-ตรงกับ `pattern2_remaining.md` §🔴:
-- **C-P2a** ผลิต carrier + ติด ArUco → calibrate layout จริงเทียบ CAD
-- **C-P2b** วิดีโอ iPhone จริงขณะใส่ carrier → วัด reprojection error จริง (เป้า: median ต่ำ, ดู `carrier_pose.main` print)
-- **C-P2c** สแกน carrier-on-teeth → ป้อน P2-2 (ถ้า layout ไม่ได้อยู่ในกรอบฟันตั้งแต่แรก)
-
-> เกณฑ์ผ่านเบื้องต้น: median reprojection < ~1.5 px และ pose ไม่ flip ระหว่างเฟรม (jaw motion ต่อเนื่อง ไม่กระโดด)
+## 4. Pre-manufacturing checklist
+- [ ] ArUco DICT_4X4_50, IDs matching `upper_ids`/`lower_ids`, unique across arches
+- [ ] ≥ 4 markers/arch, size 6–8 mm, quiet zone ≥1 module
+- [ ] z-spread ≥ 4 mm within an arch (not coplanar) — **this one is non-negotiable**
+- [ ] no 3 collinear markers
+- [ ] matte, high-contrast surface
+- [ ] carrier rigid, firmly attached, re-seats in the same position
+- [ ] every marker within the camera FOV throughout the target motion range
+- [ ] measure the real layout → `carrier_markers.json` (mm, center points)
 
 ---
 
-# ภาคผนวก A — ดีไซน์เน้นความแม่นยำสูงสุด: "extraoral marker tree" (2026-06-26)
+## 5. Acceptance notes (linked to clinic data — deferred to collect all at once)
+Matches `pattern2_remaining.md` §🔴:
+- **C-P2a** manufacture the carrier + attach ArUco → calibrate the real layout against the CAD
+- **C-P2b** real iPhone video while wearing the carrier → measure the real reprojection error (target: low median, see the `carrier_pose.main` print)
+- **C-P2c** carrier-on-teeth scan → feed P2-2 (if the layout wasn't already in the dental frame)
 
-> ทิศทางที่เลือก: carrier ถอดได้ + marker, ออกแบบให้ **แม่นทั้ง mm (เลื่อน) และ องศา (หมุน)**
-> ไม่ติดฟันรายจุด, รองรับคนไม่มีฟัน (ยึด denture/baseplate), ถอด-ใส่ง่าย
+> Preliminary pass criterion: median reprojection < ~1.5 px and the pose doesn't flip between frames (jaw motion continuous, no jumps)
 
-## A.1 อะไรกำหนดความแม่น (หลักฟิสิกส์ → แปลงเป็นดีไซน์)
+---
 
-| ปัจจัย | มีผลกับ | ดีไซน์ที่ตามมา |
+# Appendix A — max-accuracy design: the "extraoral marker tree" (2026-06-26)
+
+> Chosen direction: a removable carrier + markers, designed to be **accurate in both mm (translation) and degrees (rotation)**
+> Not attached tooth-by-tooth, supports edentulous patients (anchor to a denture/baseplate), easy to remove/re-seat
+
+## A.1 What determines accuracy (physics → design)
+
+| Factor | Affects | Resulting design |
 |---|---|---|
-| **ระยะกระจาย marker (baseline)** | **องศา** มากสุด | กระจาย marker ให้กว้างสุด (แขน/โครงกาง ~30–50 mm) — 2 จุดใกล้กัน = หมุนเพี้ยน |
-| **กระจายตามแกนลึก (non-coplanar)** | องศานอกระนาบ + กัน flip | marker อยู่ **หลายระดับความลึก ~15–20 mm** ไม่ใช่แผ่นแบนแผ่นเดียว |
-| **จำนวน marker / มุมที่วัดได้** | mm + องศา (เฉลี่ย noise ~1/√N) | ≥4–6 marker/โครง; ใช้ **ArUco** (ได้ 4 มุม sub-pixel ต่อตัว = หลาย constraint) |
-| **ขนาด marker + จำนวนพิกเซล** | mm | marker **ใหญ่ได้ (8–12 mm)** เพราะอยู่นอกปาก ไม่จำกัดที่ |
-| **การมองเห็น/ไม่ถูกบัง** | mm + องศา | วาง marker **นอกริมฝีปาก** → กล้องเห็นเต็ม ไม่ถูกแก้ม/ลิ้นบัง |
-| **ความแข็งเกร็ง (rigidity)** | ทั้งคู่ | เรซินแข็ง, ก้านสั้น-หนา, ยึดแน่นไม่ขยับสัมพัทธ์ |
-| **calibration กล้อง** | ทั้งคู่ | intrinsics แม่น (D1 ในแผนเก็บข้อมูล) |
+| **Marker spread (baseline)** | **degrees** most | spread markers as wide as possible (arm/frame ~30–50 mm) — 2 close points = distorted rotation |
+| **Spread along the depth axis (non-coplanar)** | out-of-plane degrees + flip prevention | markers at **several depth levels ~15–20 mm**, not a single flat plate |
+| **Marker count / measured corners** | mm + degrees (averages noise ~1/√N) | ≥4–6 markers/frame; use **ArUco** (4 sub-pixel corners each = many constraints) |
+| **Marker size + pixel count** | mm | markers **can be large (8–12 mm)** because they're outside the mouth, unconstrained |
+| **Visibility / no occlusion** | mm + degrees | place markers **outside the lips** → the camera sees them fully, not blocked by cheek/tongue |
+| **Rigidity** | both | rigid resin, short-thick arm, firmly fixed with no relative motion |
+| **Camera calibration** | both | accurate intrinsics (D1 in the data-collection plan) |
 
-## A.2 ⚠️ ข้อแลกเปลี่ยนสำคัญ: lever arm (ก้านยื่น)
-marker นอกปากเห็นชัด **แต่** อยู่ห่างจากฟัน/ขากรรไกรจริงผ่านก้าน → **ความคลาดของมุมที่ marker ถูกขยายเป็น mm ที่ฟัน** (มุมเล็ก × ก้านยาว = ระยะใหญ่). ดังนั้น:
-- **ก้านยิ่งสั้นยิ่งดี** (marker cluster ใกล้ปากเท่าที่กล้องยังเห็นเต็ม)
-- ดัน **ความแม่นเชิงมุมให้สูงสุด** (กระจายกว้าง + ลึก) เพื่อชดเชยการขยาย
-- เป็นเหตุผลว่าทำไม baseline/ความลึกของ marker สำคัญกว่าเรื่องอื่น
+## A.2 ⚠️ Key trade-off: the lever arm
+Markers outside the mouth are clearly visible **but** sit far from the real teeth/jaw via the arm → **angular error at the marker is amplified into mm at the teeth** (small angle × long arm = large distance). Therefore:
+- **the shorter the arm the better** (marker cluster as close to the mouth as the camera can still fully see)
+- **maximize angular accuracy** (wide + deep spread) to offset the amplification
+- this is why the baseline/depth of the markers matters more than anything else
 
-## A.3 รูปทรงที่แนะนำ (ต่อ arch, ทำ 2 ชุด: บน+ล่าง)
-1. **ตัวยึดในปาก (anchor):** clip/clutch แข็งจับฟันกรามหลายซี่ (เคสมีฟัน) **หรือ** ฐานยึด denture/baseplate บนสันเหงือก (เคสไม่มีฟัน — *ต้องปรึกษาอาจารย์เรื่องวิธียึด*)
-2. **ก้านสั้น-แข็ง** ลอดมุมปาก/กลางปากออกมา (สั้นสุดเท่าที่ทำได้)
-3. **marker cluster นอกปาก:** โครง 3 มิติเล็ก (เช่น พีระมิด/บราเก็ตสามด้าน) ถือ **ArUco 4–5 ตัวบนหน้าที่เอียงต่างระนาบ** กระจายกว้าง ~30–50 mm ลึก ~15–20 mm, marker ใหญ่ 8–12 mm, **ห้าม 3 ตัวอยู่แนวเดียว**
-4. **ชุดบนเอียงขึ้น / ชุดล่างเอียงลง** ให้ทั้งคู่อยู่ในเฟรมกล้องพร้อมกันและไม่ชนกันตอนอ้า-ยื่น-เยื้อง
+## A.3 Recommended geometry (per arch, make 2 sets: upper+lower)
+1. **In-mouth anchor:** a rigid clip/clutch gripping several molars (dentate case) **or** a denture/baseplate anchor on the ridge (edentulous case — *must consult the professor about the attachment method*)
+2. **Short, rigid arm** exiting the corner/center of the mouth (as short as possible)
+3. **Out-of-mouth marker cluster:** a small 3D frame (e.g., a pyramid/three-sided bracket) holding **4–5 ArUco on faces tilted across different planes** spread ~30–50 mm wide, ~15–20 mm deep, markers 8–12 mm large, **no 3 in a line**
+4. **Upper set tilted up / lower set tilted down** so both stay in the camera frame simultaneously and don't collide during open-protrude-lateral
 
-## A.4 การตรวจจับ (ใช้โค้ดที่มี)
-- **RGB PnP** จากมุม ArUco ทุกตัวที่เห็น (`carrier_pose.py`) → pose ต่อเฟรม; ID ไม่ซ้ำ → ไม่มี ambiguity, ทน occlusion บางส่วน
-- depth (ถ้ามี) ใช้ refine เพิ่มได้; โดมพิมพ์ 3D ใช้เสริมตอนระยะใกล้ได้ แต่ **ArUco คือตัวหลักของความแม่นฝั่ง RGB**
+## A.4 Detection (uses existing code)
+- **RGB PnP** from every visible ArUco corner (`carrier_pose.py`) → pose per frame; unique IDs → no ambiguity, tolerant of partial occlusion
+- depth (if available) can refine further; 3D-printed domes can supplement at close range, but **ArUco is the primary accuracy driver on the RGB side**
 
-## A.5 เกณฑ์/Checklist เพิ่มจากของเดิม
-- [ ] marker กระจาย ≥30 mm และลึก ≥15 mm, ≥4 ตัว/โครง, ไม่ collinear/ไม่ coplanar
-- [ ] marker ขนาด 8–12 mm, ผิวด้านคอนทราสต์สูง, อยู่นอกริมฝีปาก
-- [ ] ก้านสั้นสุด + โครงแข็ง (ทดสอบไม่ flex)
-- [ ] บน+ล่างเห็นพร้อมกันตลอดช่วงเคลื่อน, ไม่ชนกัน
-- [ ] anchor ยึดแน่น ถอด-ใส่ซ้ำได้ (เคสไม่มีฟัน: วิธียึดยืนยันกับอาจารย์)
-- [ ] วัด layout จริง → `carrier_markers.json`; เป้าตรวจรับ: reprojection ต่ำ + (มี ground truth) error เชิงมุม/ระยะตามเป้า S7
+## A.5 Additional criteria/checklist beyond the base
+- [ ] markers spread ≥30 mm and ≥15 mm deep, ≥4/frame, not collinear/not coplanar
+- [ ] markers 8–12 mm, matte high-contrast, outside the lips
+- [ ] shortest possible arm + rigid frame (test it doesn't flex)
+- [ ] upper+lower both visible throughout the motion, no collision
+- [ ] anchor firmly fixed, re-seats (edentulous case: confirm the attachment method with the professor)
+- [ ] measure the real layout → `carrier_markers.json`; acceptance target: low reprojection + (with ground truth) angular/distance error meeting target S7
 
-## A.6 ผลจำลองความแม่น (Monte Carlo PnP, 2026-06-26)
-จำลอง: กล้อง 1920×1440 (fx≈1500), cluster ห่าง ~250 mm, noise พิกเซลของจุด marker, 500 รอบ.
-| layout | noise | rot (median/95th) | @ฟัน mm (median/95th, ก้าน 40mm) |
+## A.6 Accuracy simulation (Monte Carlo PnP, 2026-06-26)
+Simulated: camera 1920×1440 (fx≈1500), cluster ~250 mm away, pixel noise on the marker points, 500 runs.
+| layout | noise | rot (median/95th) | @teeth mm (median/95th, 40mm arm) |
 |---|---|---|---|
-| **tree** (baseline 36mm, ลึก 15mm, 5 จุด) | 0.3px | **0.22° / 0.44°** | **0.35 / 0.89 mm** |
-| flat-narrow (coplanar 16mm, 4 จุด) | 0.3px | 1.63° / 3.55° | 1.22 / 3.28 mm |
+| **tree** (baseline 36mm, depth 15mm, 5 points) | 0.3px | **0.22° / 0.44°** | **0.35 / 0.89 mm** |
+| flat-narrow (coplanar 16mm, 4 points) | 0.3px | 1.63° / 3.55° | 1.22 / 3.28 mm |
 | tree | 0.7px | 0.52° / 1.06° | 0.81 / 2.1 mm |
 | flat-narrow | 0.7px | 4.17° / **23.5°** | 3.29 / **15.6 mm** (flip!) |
 
-→ **tree เข้าเป้า S7 (≤0.5 mm median ที่ noise ต่ำ)**; flat-narrow เพี้ยนหนักและเกิด planar-flip ที่ 95th.
-ยืนยันหลัก A.1 (กระจายกว้าง+ลึก+non-coplanar สำคัญสุด) และ A.2 (ก้านสั้นลด error ที่ฟัน).
-*หมายเหตุ: เป็นค่าจำลองอุดมคติ (calibration สมบูรณ์, เห็น marker ครบ) — ของจริงแย่กว่านี้ ใช้เทียบ layout ได้.*
+→ **tree meets target S7 (≤0.5 mm median at low noise)**; flat-narrow is badly distorted and hits a planar-flip at the 95th percentile.
+Confirms principle A.1 (wide+deep+non-coplanar spread matters most) and A.2 (a short arm reduces error at the teeth).
+*Note: these are idealized simulated values (perfect calibration, all markers visible) — reality is worse, use for comparing layouts.*

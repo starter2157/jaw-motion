@@ -1,69 +1,69 @@
-# JawTrackCapture — แอป iPhone บันทึก RGB + TrueDepth ตรง format ของ pipeline
+# JawTrackCapture — iPhone app recording RGB + TrueDepth in the pipeline's exact format
 
-> อัปเดต 2026-07-02 | CP-2026-A4 | ปิดงานเตรียมแอปก่อนลงคลินิก (ข้อ 1 ของแผนสัปดาห์นี้)
-> ตอบโจทย์: *"ก่อนลงคลินิกต้องชัวร์ว่าแอปบันทึก depth+RGB+intrinsics+timestamp พร้อมกันได้จริง"*
+> Updated 2026-07-02 | CP-2026-A4 | closes the app-prep work before going to the clinic (item 1 of this week's plan)
+> Answers: *"before the clinic, be sure the app can actually record depth+RGB+intrinsics+timestamp together"*
 
-## ผลลัพธ์ที่แอปบันทึก (ตรงกับที่โค้ดคาดเป๊ะ)
+## What the app records (exactly what the code expects)
 
 ```
 session_YYYYMMDD_HHmmss/
-├── rgb/rgb_000000.jpg …      เฟรมสี (4:3, FOV เดียวกับ depth) — marker_detector.iter_frames อ่านได้
-├── depth/depth_000000.npy …  float32 หน่วยเมตร, NaN = ไม่มีค่า — ตรง pattern depth_{frame:06d}.npy
-├── intrinsics.json           fx fy cx cy width height "ที่ความละเอียด depth" — CameraIntrinsics.from_json
-└── session.json              t_ms ต่อเฟรม + ข้อมูลเครื่อง/format
+├── rgb/rgb_000000.jpg …      colour frames (4:3, same FOV as depth) — readable by marker_detector.iter_frames
+├── depth/depth_000000.npy …  float32 in meters, NaN = no value — matches pattern depth_{frame:06d}.npy
+├── intrinsics.json           fx fy cx cy width height "at depth resolution" — CameraIntrinsics.from_json
+└── session.json              t_ms per frame + device/format info
 ```
 
-การตัดสินใจสำคัญที่ฝังในแอป:
-- **RGB เป็น 4:3 เสมอ** (เลือก format 4:3 ใหญ่สุดที่มี depth, ปกติ 1920×1440) — เพราะ `marker_localizer`
-  rescale (u,v) แบบสัดส่วนตรง ๆ ถ้าใช้วิดีโอ 16:9 คู่ depth 4:3 แกน v จะเพี้ยนทันที
-- **depth ไม่ filter** (`isFilteringEnabled=false`) — รูที่วัดไม่ได้เป็น NaN ตามจริง ไม่ถูกเดาเติม
-- **lock focus + exposure อัตโนมัติตอนกดอัด** (ตามโปรโตคอลคลินิก) และปลดตอนหยุด
-- เฟรม rgb/depth เขียนเป็น "คู่" ด้วยเลขเดียวกันเสมอ (ถ้าเขียนไม่ทันจะข้ามทั้งคู่ → นับใน skipped)
+Key decisions baked into the app:
+- **RGB is always 4:3** (pick the largest 4:3 format that has depth, usually 1920×1440) — because `marker_localizer`
+  rescales (u,v) proportionally, so a 16:9 video paired with 4:3 depth would immediately distort the v axis
+- **depth is not filtered** (`isFilteringEnabled=false`) — unmeasurable holes stay NaN as they really are, not inpainted
+- **auto-lock focus + exposure on record start** (per the clinic protocol) and unlock on stop
+- rgb/depth frames are always written as a "pair" with the same number (if one can't be written in time, both are skipped → counted in skipped)
 
-## วิธีติดตั้ง (ครั้งเดียว ~30 นาที)
+## How to install (once, ~30 min)
 
-1. **ติดตั้ง Xcode** จาก App Store (เครื่องนี้ยังมีแค่ Command Line Tools) แล้วเปิดครั้งแรกให้มันติดตั้ง component จนจบ
-2. **สร้างโปรเจกต์**: Xcode → *Create New Project…* → **iOS App** →
+1. **Install Xcode** from the App Store (this machine only has Command Line Tools) and let it install components on first launch
+2. **Create the project**: Xcode → *Create New Project…* → **iOS App** →
    - Product Name: `JawTrackCapture` | Interface: **SwiftUI** | Language: **Swift**
-   - บันทึกไว้ที่ไหนก็ได้ (นอก repo ได้ ไฟล์ต้นฉบับอยู่ในโฟลเดอร์นี้แล้ว)
-3. **วางไฟล์**: ลบ `ContentView.swift` + `<ชื่อโปรเจกต์>App.swift` ที่ Xcode สร้าง แล้วลากไฟล์จากโฟลเดอร์นี้เข้า project:
+   - save it anywhere (can be outside the repo; the source files are already in this folder)
+3. **Add the files**: delete the `ContentView.swift` + `<ProjectName>App.swift` that Xcode created, then drag the files from this folder into the project:
    `JawTrackCaptureApp.swift`, `ContentView.swift`, `CaptureController.swift`, `NpyWriter.swift`
-   (ติ๊ก "Copy items if needed")
-4. **ตั้งค่า target** (คลิกโปรเจกต์ → target → Info):
-   - เพิ่ม key `Privacy - Camera Usage Description` = `บันทึกวิดีโอ TrueDepth สำหรับ JawTrack`
-   - เพิ่ม key `Application supports iTunes file sharing` (`UIFileSharingEnabled`) = YES
-   - เพิ่ม key `Supports opening documents in place` (`LSSupportsOpeningDocumentsInPlace`) = YES
+   (check "Copy items if needed")
+4. **Configure the target** (click the project → target → Info):
+   - add key `Privacy - Camera Usage Description` = `Record TrueDepth video for JawTrack`
+   - add key `Application supports iTunes file sharing` (`UIFileSharingEnabled`) = YES
+   - add key `Supports opening documents in place` (`LSSupportsOpeningDocumentsInPlace`) = YES
    - General → Minimum Deployments = **iOS 16.0**
-5. **Signing**: Signing & Capabilities → Team = Apple ID ส่วนตัว (ฟรี ใช้ได้ 7 วันต่อการ build)
-6. **รันลงเครื่องจริง** (iPhone ที่มี Face ID/TrueDepth — **simulator ใช้ไม่ได้** ไม่มีกล้อง):
-   เสียบสาย → เลือกเครื่องเป็น destination → ▶︎ Run → บนเครื่องไปที่
-   Settings > General > VPN & Device Management → trust นักพัฒนา
+5. **Signing**: Signing & Capabilities → Team = your personal Apple ID (free, valid 7 days per build)
+6. **Run on a real device** (an iPhone with Face ID/TrueDepth — **the simulator won't work**, no camera):
+   plug in → select the device as the destination → ▶︎ Run → on the device go to
+   Settings > General > VPN & Device Management → trust the developer
 
-## วิธีใช้งาน + ดึงไฟล์
+## Usage + pulling files
 
-1. เปิดแอป → เห็น preview + สถานะ format (เช่น `RGB 1920x1440, depth 640x480`)
-2. กด **REC** → ทำท่าตามโปรโตคอล (นิ่ง 2-3 วิ → อ้า-หุบ / ยื่น / เยื้อง ×3) → **STOP**
-3. ดึง session ออก:
-   - **Finder** (Mac): เสียบสาย → เลือก iPhone → แท็บ Files → JawTrackCapture → ลาก session ออกมา
-   - หรือแอป **Files** บนเครื่อง: On My iPhone → JawTrackCapture → แชร์/AirDrop
-4. **ตรวจทันทีว่าใช้ได้** (สำคัญ — ก่อนลงคลินิกให้รันทุกครั้ง):
+1. Open the app → see the preview + format status (e.g. `RGB 1920x1440, depth 640x480`)
+2. Tap **REC** → perform the protocol (hold 2-3 s → open-close / protrude / lateral ×3) → **STOP**
+3. Pull the session out:
+   - **Finder** (Mac): plug in → select the iPhone → Files tab → JawTrackCapture → drag the session out
+   - or the **Files** app on the device: On My iPhone → JawTrackCapture → share/AirDrop
+4. **Validate it's usable immediately** (important — run it every time before the clinic):
    ```bash
    cd JawTrack
    /opt/miniconda3/envs/dent/bin/python validate_capture.py /path/to/session_YYYYMMDD_HHmmss
    ```
-   ผ่านทุกข้อ = format พร้อมเข้า pipeline (`run_pipeline.py --frames-dir session/rgb --depth-dir session/depth --intrinsics session/intrinsics.json`)
+   All checks pass = the format is ready for the pipeline (`run_pipeline.py --frames-dir session/rgb --depth-dir session/depth --intrinsics session/intrinsics.json`)
 
-## ✅ สถานะจริง (2026-07-02): โปรเจกต์ Xcode ตั้งแล้ว + build ผ่านแล้ว
-- โปรเจกต์อยู่ที่ **`../../JawTrackCapture/`** (นอก repo, ข้าง ๆ CG-Soup) — ไฟล์ Swift ก็อปเข้าแล้วตรงกับต้นฉบับ
-- Claude build ตรวจผ่าน CLI แล้ว: **BUILD SUCCEEDED, 0 warning จากโค้ดเรา** (แก้ `import Combine` + explicit self ไป 1 รอบ)
-- plist keys ใส่ให้แล้วทั้ง 3 (camera / file sharing / open-in-place) — ยืนยันแล้วว่าเข้า app bundle จริง
-  (UIFileSharingEnabled ต้องใช้ไฟล์ `Info.plist` ข้าง .xcodeproj เพราะไม่มี INFOPLIST_KEY mapping)
-- **เหลือฝั่งผู้ใช้:** เปิด Xcode → เสียบ iPhone → ▶︎ Run → trust developer บนเครื่อง → ถ่ายคลิปทดสอบ → รัน validator
-- ⚠️ Deployment target ตอนนี้ = **iOS 26.5** (ค่า default ของ Xcode 26) — ถ้า iPhone ยังไม่ได้อัปเดตถึง ให้ลดใน
-  General → Minimum Deployments (โค้ดใช้ API แค่ iOS 16 ลดได้ปลอดภัย)
+## ✅ Real status (2026-07-02): Xcode project set up + builds successfully
+- the project is at **`../../JawTrackCapture/`** (outside the repo, next to CG-Soup) — the Swift files are copied in and match the source
+- Claude verified the build via the CLI: **BUILD SUCCEEDED, 0 warnings from our code** (fixed `import Combine` + explicit self in one pass)
+- all 3 plist keys added (camera / file sharing / open-in-place) — confirmed they actually reach the app bundle
+  (UIFileSharingEnabled requires an `Info.plist` file beside the .xcodeproj because there's no INFOPLIST_KEY mapping)
+- **remaining on the user's side:** open Xcode → plug in the iPhone → ▶︎ Run → trust the developer on the device → capture a test clip → run the validator
+- ⚠️ the deployment target is currently **iOS 26.5** (the default of Xcode 26) — if the iPhone isn't updated that far, lower it in
+  General → Minimum Deployments (the code only uses iOS 16 APIs, safe to lower)
 
-## ข้อจำกัด / สิ่งที่รู้ไว้
-- อัตราเขียน ~40-50 MB/s (depth npy ไม่บีบอัด ~1.2MB/เฟรม) — คลิป 30 วิ ≈ 1.2-1.5GB เผื่อพื้นที่เครื่องด้วย
-- ถ้าเครื่องเขียนไม่ทัน แอปจะ**ข้ามเฟรมทั้งคู่** (ตัวเลข skipped ขึ้น) — timestamp จริงอยู่ใน session.json
-- buffer เป็น orientation ดั้งเดิมของเซนเซอร์ (แนวนอน) — RGB กับ depth หันทางเดียวกันเสมอ pipeline ไม่สนใจทิศ
-- ยังไม่ได้ทดสอบบนเครื่องจริง (เขียนจากสเปก AVFoundation) — build ครั้งแรกถ้ามี error ให้ก็อปมาบอก Claude
+## Limitations / things to know
+- write rate ~40-50 MB/s (depth npy uncompressed ~1.2MB/frame) — a 30 s clip ≈ 1.2-1.5GB, leave room on the device
+- if the device can't keep up, the app **skips both frames** (the skipped count rises) — real timestamps are in session.json
+- the buffer is in the sensor's native orientation (landscape) — RGB and depth always face the same way, the pipeline is orientation-agnostic
+- not yet tested on a real device (written from the AVFoundation spec) — if the first build has errors, copy them to Claude

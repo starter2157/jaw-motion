@@ -1,54 +1,54 @@
-# Blender MCP — คู่มือเชื่อม Claude ↔ Blender (สำหรับออกแบบ marker พิมพ์ 3D)
+# Blender MCP — guide to connecting Claude ↔ Blender (for designing 3D-printed markers)
 
-> อัปเดต 2026-06-26 | CP-2026-A4 | ใช้ blender-mcp (ahujasid) ขับ Blender แบบ interactive
+> Updated 2026-06-26 | CP-2026-A4 | uses blender-mcp (ahujasid) to drive Blender interactively
 
-เป้าหมาย: ให้ Claude สั่ง Blender สด ๆ เพื่อปั้น/ปรับโมเดล marker โดมตาม `docs/printed_marker_spec.md`
-แล้ว export STL ไปพิมพ์ (และตอนมีไฟล์สแกนฟันจริง → boolean ตัด clip ให้พอดีฟัน)
-
----
-
-## ✅ ทำให้แล้ว (ฝั่ง repo / เครื่อง)
-- เพิ่ม MCP server `blender` ลง `.mcp.json` (project scope) — สั่งด้วย `uvx blender-mcp`
-- โหลด Blender addon มาเก็บที่ `tools/blender_mcp_addon.py` (blender-mcp v1.6.4)
-- verify แพ็กเกจ server ติดตั้ง+import ได้ และ pre-warm uv cache แล้ว
-- ตรวจ: เครื่องมี Blender **5.1.1**, uv 0.11.16, claude CLI 2.1.144
-
-## 📋 ที่ต้องทำต่อ (ฝั่ง Blender — ทำใน GUI ครั้งเดียว)
-
-1. **ติดตั้ง addon ใน Blender**
-   - เปิด Blender → `Edit > Preferences > Add-ons`
-   - กดเมนูมุมขวาบน (▾) → `Install from Disk...`
-   - เลือกไฟล์ `tools/blender_mcp_addon.py` ในโปรเจกต์นี้
-   - ติ๊กเปิดใช้รายการ **"Interface: Blender MCP"**
-
-2. **เริ่ม socket server ใน Blender**
-   - ใน 3D Viewport กด `N` เปิดแถบข้าง → แท็บ **"BlenderMCP"**
-   - กด **"Connect to Claude"** (เปิดพอร์ต `localhost:9876`)
-   - **เปิด Blender ค้างไว้** ตลอดที่จะให้ Claude ขับ
-
-3. **รีสตาร์ต Claude Code 1 รอบ**
-   - tool ของ MCP จะโหลด**ตอนเริ่ม session เท่านั้น** → session ปัจจุบันยังไม่เห็น `mcp__blender__*`
-   - ตอนเปิด session ใหม่ในโปรเจกต์นี้ จะมีถามอนุมัติ MCP server `blender` (เพราะเป็น project `.mcp.json`) → **กดอนุมัติ**
-
-4. **ทดสอบการเชื่อม** — บอก Claude ว่า "เช็ก Blender ให้หน่อย" → Claude จะเรียกดู scene info; ถ้าเห็นข้อมูล scene = เชื่อมสำเร็จ
+Goal: let Claude drive Blender live to model/adjust the dome markers per `docs/printed_marker_spec.md`
+then export STL for printing (and once real tooth-scan files exist → boolean-cut a clip to fit the teeth)
 
 ---
 
-## ⚠️ ข้อควรรู้ / จุดเสี่ยง
-- **Blender 5.1 ใหม่กว่าที่ addon รองรับ (เขียนไว้สำหรับ 3.0+)** — ถ้า enable แล้ว error หรือ tool ใช้ไม่ได้
-  ให้ **ก็อป error มาบอก Claude** → จะแพตช์ `tools/blender_mcp_addon.py` ให้เข้ากับ bpy 5.x แล้วติดตั้งซ้ำ
-- addon มีฟีเจอร์เสริม (PolyHaven / Hyper3D-Rodin / Sketchfab) — **ไม่ต้องใช้กับงาน marker** ปล่อยปิดไว้
-- ต้อง **เปิด Blender + กด Connect ค้างไว้** ทุกครั้งที่ให้ Claude ขับ (ไม่งั้น tool ฟ้อง connection refused)
-- **ความปลอดภัย:** server รัน Python ใน Blender ได้ → อย่าเปิดพอร์ต 9876 ออกเน็ต, ใช้เฉพาะในเครื่อง
-- ถ้าจะเอา server ออก: `claude mcp remove blender -s project` (หรือลบบล็อกใน `.mcp.json`)
+## ✅ Already done (repo / machine side)
+- added the MCP server `blender` to `.mcp.json` (project scope) — launched via `uvx blender-mcp`
+- downloaded the Blender addon to `tools/blender_mcp_addon.py` (blender-mcp v1.6.4)
+- verified the server package installs + imports, and pre-warmed the uv cache
+- checked: the machine has Blender **5.1.1**, uv 0.11.16, claude CLI 2.1.144
+
+## 📋 What remains (Blender side — do once in the GUI)
+
+1. **Install the addon in Blender**
+   - open Blender → `Edit > Preferences > Add-ons`
+   - click the top-right menu (▾) → `Install from Disk...`
+   - choose the file `tools/blender_mcp_addon.py` in this project
+   - tick to enable the item **"Interface: Blender MCP"**
+
+2. **Start the socket server in Blender**
+   - in the 3D Viewport press `N` to open the side panel → tab **"BlenderMCP"**
+   - click **"Connect to Claude"** (opens port `localhost:9876`)
+   - **keep Blender open** the whole time you want Claude to drive it
+
+3. **Restart Claude Code once**
+   - MCP tools load **only at session start** → the current session doesn't see `mcp__blender__*` yet
+   - when you open a new session in this project, it will ask to approve the MCP server `blender` (because it's a project `.mcp.json`) → **approve it**
+
+4. **Test the connection** — tell Claude "check Blender for me" → Claude will fetch scene info; if it sees scene data = connected successfully
 
 ---
 
-## 🎯 พอเชื่อมได้แล้ว — งานแรกที่จะให้ Claude ทำ
-ปั้น marker โดมตาม `docs/printed_marker_spec.md`:
-- โดมครึ่งทรงกลม ฐาน Ø ~3 mm, ชุดขนาด/ความสูงเข้ารหัส ID (ตารางในสเปก)
-- จัดเป็นชุด 4 จุด/arch, export STL ต่อชิ้น พร้อมพิมพ์
-- (ภายหลังมีสแกนฟันจริง) boolean โดม/clip ให้แนบผิวฟัน
+## ⚠️ Things to know / risks
+- **Blender 5.1 is newer than the addon supports (written for 3.0+)** — if enabling it errors or the tools don't work,
+  **copy the error to Claude** → it will patch `tools/blender_mcp_addon.py` for bpy 5.x and reinstall
+- the addon has extra features (PolyHaven / Hyper3D-Rodin / Sketchfab) — **not needed for the marker work**, leave them off
+- you must **keep Blender open + Connect pressed** every time you let Claude drive (otherwise the tool reports connection refused)
+- **security:** the server can run Python inside Blender → don't expose port 9876 to the internet, use it locally only
+- to remove the server: `claude mcp remove blender -s project` (or delete the block in `.mcp.json`)
 
-> ทางเลือกสำรองถ้า addon บน 5.1 มีปัญหาแก้ไม่จบ: สร้างโดมด้วยสคริปต์ `trimesh` ใน repo
-> (revolve เป็น solid กันน้ำ) → STL ได้เลยโดยไม่ต้องพึ่ง Blender — บอก Claude ได้ว่าจะสลับไปทางนี้
+---
+
+## 🎯 Once connected — the first task for Claude
+Model the dome markers per `docs/printed_marker_spec.md`:
+- hemispherical domes, base Ø ~3 mm, a size/height set encoding the ID (table in the spec)
+- arrange as a set of 4 points/arch, export STL per piece, print-ready
+- (later, with real tooth scans) boolean the dome/clip to conform to the tooth surface
+
+> Fallback if the addon on 5.1 has unfixable problems: build the domes with a `trimesh` script in the repo
+> (revolve into a watertight solid) → get STL directly without Blender — tell Claude you want to switch to this route

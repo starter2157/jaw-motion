@@ -38,7 +38,7 @@ struct ContentView: View {
             .padding(.horizontal)
 
             if let name = capture.lastSessionName {
-                Text("last: \(name)\nดึงไฟล์ผ่านแอป Files หรือ Finder (On My iPhone > JawTrackCapture)")
+                Text("last: \(name)\nPull files via the Files app or Finder (On My iPhone > JawTrackCapture)")
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)

@@ -1,37 +1,37 @@
-# JawTrack — Pattern 1 (marker ติดฟัน): สิ่งที่เหลือ
+# JawTrack — Pattern 1 (marker on the teeth): what remains
 
-> อัปเดต 2026-06-26 | Team 4 | CP-2026-A4
-> แยก "งานโค้ด (ทำได้เลย)" ออกจาก "ติดข้อมูลคลินิก (เว้นไว้รวบรวมทีเดียวหลังโค้ดทุกรูปแบบเสร็จ)"
-> รวมรายการเก็บข้อมูลคลินิกกลางอยู่ท้ายไฟล์ (`docs/clinic_data_collection.md` จะรวบเมื่อครบทุกรูปแบบ)
+> Updated 2026-06-26 | Team 4 | CP-2026-A4
+> Separates "code work (can do now)" from "blocked on clinic data (deferred to collect all at once after all approaches' code is done)"
+> The central clinic data-collection list is at the end (`docs/clinic_data_collection.md` will consolidate it once every approach is done)
 
 ---
 
-## ✅ เสร็จแล้ว
-ตัวแยก marker จากสแกน (M1 สี / M2 relief A0–A2 / B1 render2d / **C1 fusion = default**),
+## ✅ Done
+The marker extractor from the scan (M1 colour / M2 relief A0–A2 / B1 render2d / **C1 fusion = default**),
 `marker_localizer`, `jaw_tracker` (SVD 6DOF + auto-label by geometry), `scale_verify`,
 `registration`, `visualize_jaw` (Open3D + headless), orchestrator `run_pipeline.py`.
-รวม **49 unit/synthetic tests ผ่าน**. แคตตาล็อกวิธี: `docs/marker_detection_methods.md`.
+**49 unit/synthetic tests pass** in total. Method catalog: `docs/marker_detection_methods.md`.
 
 ---
 
-## 🟢 งานโค้ด — ทำได้เลย (ไม่ต้องรอคลินิก)
+## 🟢 Code work — can do now (no clinic needed)
 
-- [ ] **#1 Gap 1: video dark-ring detector** — `marker_detector.py` ยังเป็น HSV ฟ้า/เขียว; black ring ไม่มีสี → ย้ายเทคนิคหาวงแหวน 2D (จาก `extract_markers_render2d`) มาทำบน RGB frame + synthetic test. _(จูนจริงรอวิดีโอ — ดูข้อมูลคลินิก C1)_  **[พักไว้ก่อนตามที่ตกลง]**
-- [x] **#2 Arch assignment ไม่ใช้สี — ✅ เสร็จ (2026-06-26)** — `jaw_tracker.assign_arches()` แยกบน/ล่างด้วย geometry ล้วน (match constellation แต่ละ arch + rigid-fit RMSE เลือก partition ที่ฟิตสุด) + `relabel_frames_geometric()` สำหรับ id ที่ไม่มี prefix. `run_pipeline.stage_track` เลือกอัตโนมัติ: มี prefix `upper_/lower_` → เดิม, ไม่มี → geometric. +3 synthetic tests (suite 52 ผ่าน). พร้อม plug กับ #1 ทันทีที่ detector ไร้สีพร้อม
-- [ ] **#3 รองรับ format จริงของ iPhone** ใน `marker_localizer` — ARKit intrinsics + depth array (อ่าน field/format ที่ capture app ส่งออก) + fallback. _(ยืนยัน field ตอนมี sample — ดูข้อมูลคลินิก C1)_
-- [ ] **#4 Smoothing/robustness ของ jaw motion** — กรอง outlier ต่อเฟรม, จัดการ partial-occlusion (เฟรมเห็น marker ไม่ครบ), interpolate.
+- [ ] **#1 Gap 1: video dark-ring detector** — `marker_detector.py` is still HSV blue/green; the black ring has no colour → port the 2D ring-finding technique (from `extract_markers_render2d`) onto the RGB frame + a synthetic test. _(real tuning awaits the video — see clinic data C1)_  **[deferred as agreed]**
+- [x] **#2 Arch assignment without colour — ✅ done (2026-06-26)** — `jaw_tracker.assign_arches()` separates upper/lower by pure geometry (match each arch's constellation + pick the partition with the best rigid-fit RMSE) + `relabel_frames_geometric()` for ids without a prefix. `run_pipeline.stage_track` chooses automatically: with `upper_/lower_` prefixes → old path, without → geometric. +3 synthetic tests (52-test suite passes). Ready to plug into #1 the moment the colourless detector is ready.
+- [ ] **#3 Support the iPhone's real format** in `marker_localizer` — ARKit intrinsics + depth array (read the field/format the capture app exports) + fallback. _(confirm fields once a sample exists — see clinic data C1)_
+- [ ] **#4 Smoothing/robustness of the jaw motion** — filter per-frame outliers, handle partial occlusion (frames that don't see every marker), interpolate.
 
 ---
 
-## 🔴 ติดข้อมูลคลินิก — เว้นไว้ "รวบรวมทีเดียว" (หลังโค้ดทุกรูปแบบเสร็จ)
+## 🔴 Blocked on clinic data — deferred to "collect all at once" (after every approach's code is done)
 
-> 📋 **วิธีเก็บละเอียดทุกชุด (ทั้ง 3 รูปแบบ) อยู่ที่ `docs/clinic_data_collection.md`** — ไฟล์นี้คือสรุปสำหรับ P1
-> รายการเหล่านี้ **อย่าทำทีละอย่าง** — รวบให้คลินิกเก็บรอบเดียวพร้อมข้อมูลของรูปแบบ 2–3
+> 📋 **Detailed collection guide for every set (all 3 approaches) is in `docs/clinic_data_collection.md`** — this file is the P1 summary
+> **Do not collect these one at a time** — bundle them so the clinic captures once, together with the approach 2–3 data
 
-- [ ] **C1 วิดีโอ iPhone TrueDepth จริง** (RGB + depth + intrinsics) ท่า อ้า-หุบ / ยื่นคาง / เยื้องซ้าย-ขวา อย่างละ ~3 รอบ → ปลดล็อก #1, #3, end-to-end
-- [ ] **C2 รีสแกนขากรรไกรล่าง ≥3 marker ชัด** (เน้น texture posterior ไม่เสีย) → **บังคับ** เพราะ mandible (ล่าง) = ส่วนที่เคลื่อน, ล่าง <3 จุด track ไม่ได้เลย; สแกนปัจจุบันได้ 2 (อีก 2 texture เสีย)
-- [ ] **C3 สแกน bite (ท่าสบฟัน)** → Zero Jaw Position อ้างอิง
-- [ ] **C4 ข้อมูล validation (อาสาสมัคร ≥10)** → วัด RMSE ≤0.5mm, ≥30fps
+- [ ] **C1 real iPhone TrueDepth video** (RGB + depth + intrinsics) — open-close / protrude / lateral left-right, ~3 reps each → unblocks #1, #3, end-to-end
+- [ ] **C2 rescan the lower jaw ≥3 clear markers** (esp. keep posterior texture intact) → **mandatory** because the mandible (lower) is the moving part, and lower <3 points can't be tracked at all; the current scan gets 2 (the other 2 have degraded texture)
+- [ ] **C3 bite scan (occlusion pose)** → Zero Jaw Position reference
+- [ ] **C4 validation data (volunteers ≥10)** → measure RMSE ≤0.5mm, ≥30fps
 
-### ⚠️ จุดต้องเน้น
-**C2 (รีสแกนล่าง) เป็น hard requirement** — การเคลื่อนของขากรรไกร = ล่างขยับเทียบบน ต้องมี ≥3 marker บน **ทั้งสอง** arch ถ้าไม่รีสแกน Pattern 1 รันจริงไม่ได้แม้โค้ดเสร็จ 100%.
+### ⚠️ Points to emphasize
+**C2 (lower rescan) is a hard requirement** — jaw movement = the lower moving relative to the upper, so we need ≥3 markers on **both** arches. Without a rescan, Pattern 1 can't run for real even if the code is 100% done.

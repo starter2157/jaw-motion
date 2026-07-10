@@ -1,54 +1,54 @@
-# JawTrack — Pattern 3 (markerless): สิ่งที่เหลือ
+# JawTrack — Pattern 3 (markerless): what remains
 
-> อัปเดต 2026-06-26 | Team 4 | CP-2026-A4
-> ออกแบบจากศูนย์ — แนวทางที่ล็อกแล้ว = **Depth-ICP mesh tracking** (markerless ล้วน)
-> ไม่มี marker / ไม่มี ArUco / ไม่ติดอะไรบนฟัน — track จาก *เรขาคณิตของฟันเอง*
+> Updated 2026-06-26 | Team 4 | CP-2026-A4
+> Designed from scratch — locked approach = **Depth-ICP mesh tracking** (pure markerless)
+> No markers / no ArUco / nothing attached to the teeth — track from the *tooth geometry itself*
 
 ---
 
-## แนวคิด
-IntraOral scan ให้ mesh ของ **arch บนและล่างแยกชิ้น** (รู้รูปทรงจริงในกรอบฟัน mm).
-ใช้แต่ละ arch เป็น **rigid template** แล้ว register เข้ากับ point cloud ที่ได้จาก
-TrueDepth ของแต่ละเฟรมด้วย **ICP** → ได้ pose ของ arch ต่อกล้องต่อเฟรม → jaw motion
-= ล่างเทียบบน เหมือน Pattern 1/2 ทุกประการ:
+## Concept
+The IntraOral scan gives a mesh of the **upper and lower arch as separate pieces** (real geometry in the dental frame, mm).
+Use each arch as a **rigid template** and register it against the point cloud from
+the TrueDepth of each frame with **ICP** → gives the pose of each arch relative to the camera per frame → jaw motion
+= lower relative to upper, exactly like Pattern 1/2:
 
 ```
-ต่อเฟรม:
+per frame:
   pcd      = backproject(depth, K)            # camera-frame point cloud
   T_up(t)  = icp(upper_template, pcd, seed=T_up(t-1))
   T_lo(t)  = icp(lower_template, pcd, seed=T_lo(t-1))
   T_jaw(t) = inv(T_up(t)) @ T_lo(t)
 ```
 
-**ทำไมเลือกตัวนี้:** (1) markerless จริง — ไม่ต้องผลิต/ติดอะไร, (2) ใช้สินทรัพย์เดิมซ้ำได้
-หมด (`rigid_transform_svd`, `FramePose`/`JawFrame`, `jaw_tracker.save_motion`, `visualize_jaw`,
-orchestrator), (3) core ICP ทดสอบด้วย synthetic ได้ทันที — ไม่บล็อกที่ข้อมูลจริง.
+**Why this approach:** (1) truly markerless — nothing to manufacture/attach, (2) reuses all
+existing assets (`rigid_transform_svd`, `FramePose`/`JawFrame`, `jaw_tracker.save_motion`, `visualize_jaw`,
+orchestrator), (3) the core ICP can be tested with synthetic data immediately — not blocked on real data.
 
-**ความท้าทายหลัก (ต่างจาก 1/2):** ฟันถูกบังด้วยริมฝีปาก/แก้ม เห็นบางส่วน → overlap ต่ำ
-→ ICP ต้องเป็นแบบ **partial/robust** (trim correspondence ที่ไกล, seed จากเฟรมก่อน,
-gate ด้วย RMSE) ไม่งั้น lock ผิดฟัน/ลื่นไป arch อื่น.
+**Main challenge (unlike 1/2):** the teeth are occluded by the lips/cheeks, only partly visible → low overlap
+→ ICP must be **partial/robust** (trim far correspondences, seed from the previous frame,
+gate on RMSE) or it locks onto the wrong tooth / slips to another arch.
 
-**ใช้ร่วม Pattern 1/2 ได้:** `jaw_tracker` (types + SVD + save), `marker_localizer`
-(backproject depth→3D), `visualize_jaw`, `run_pipeline` (เพิ่ม mode ใหม่).
-
----
-
-## 🟢 งานโค้ด — ลำดับความสำคัญ (ล็อก 2026-06-26): **P3-1 → P3-2 → P3-3 → P3-4**
-
-- [x] **1️⃣ P3-1 Core ICP (point-to-point, robust/partial) — ✅ เสร็จ (2026-06-26)** — `markerless_icp.py`: `ICPConfig`/`ICPResult`, `icp_register(source, target, init_T, cfg)` (cKDTree NN → `rigid_transform_svd` → วน; trim correspondence เกิน `max_corr_dist_mm` + `trim_ratio` quantile; หยุดเมื่อ centroid-move < `tol_mm` หรือ inlier < `min_inliers`) + `track_jaw_icp(upper_pts, lower_pts, frames, cfg, rmse_gate_mm)` (warm-start seed ต่อเฟรมจากเฟรมก่อน หรือ `seed_upper`/`seed_lower` ใน frame; gate RMSE; ข้ามเฟรม fit แย่). +4 synthetic tests (recover transform จาก identity seed / partial-overlap ตัด distractor 300 vs 120 / recover jaw motion 2 arch / skip เฟรม overlap ไม่พอ) → suite **67 ผ่าน**.
-- [x] **2️⃣ P3-2 Backproject depth→point cloud + sampling — ✅ เสร็จ (2026-06-26)** — `depth_cloud.py`: `depth_to_cloud(depth_m, K, z_range_mm, stride)` (vectorise สูตร pinhole เดิมจาก `marker_localizer.back_project` ทั้งภาพ; mask NaN/≤0 + ตัดนอก z-range; stride pre-downsample) + `voxel_downsample(points, voxel_mm)` (เฉลี่ยต่อ voxel, pure NumPy ไม่พึ่ง open3d) + `clouds_from_depth_dir(dir, pattern, K, ...)` (enumerate depth .npy ในโฟลเดอร์ → cloud ต่อเฟรม เรียงตามเลขเฟรมในชื่อ; markerless ไม่ต้องมี detections). +4 tests (backproject plane / mask invalid+range / voxel ลดจำนวนอยู่ในขอบ / end-to-end depth→cloud→ICP กู้ pose). format depth จริง (.npy เมตร) = ติดข้อมูล แต่ math ทดสอบครบแล้ว.
-- [x] **3️⃣ P3-3 Wire orchestrator — ✅ เสร็จ (2026-06-26)** — `run_pipeline.py --track-mode markerless`: input = upper/lower mesh + `--depth-dir` + `--intrinsics` → `stage_track_markerless` (voxel-thin mesh เป็น template → `clouds_from_depth_dir` → `track_jaw_icp` → `save_motion` → visualize). ข้าม stage marker/detect/localize ทั้งหมด. args ใหม่: `--template-voxel-mm/--cloud-voxel-mm/--z-range/--icp-max-corr-mm/--icp-rmse-gate-mm`. +2 tests (loader เรียงเฟรม / loaded clouds → tracker กู้ jaw motion). ✅ ทดสอบ template path บน mesh จริง: Lower 130k→8.4k(0.8mm)/2.6k(1.5mm), Upper 168k→10.4k/3.2k — **ใช้รูปทรงล้วน ไม่แตะ texture** → ปม lower texture ไม่กระทบ. รันจริง end-to-end ติดแค่ depth video.
-- [ ] **4️⃣ P3-4 Robustness — 🔴 ติดข้อมูล (พักตามนโยบาย)** — multi-start/seed recovery เมื่อ ICP หลุด, normal-space rejection, temporal smoothing (ใช้ร่วม P2-4 ที่พักไว้). ได้ผลดีสุด/ตรวจค่าได้จริงเมื่อมี depth จริง noisy → รวมเก็บกับ C-P3a.
+**Shares with Pattern 1/2:** `jaw_tracker` (types + SVD + save), `marker_localizer`
+(backproject depth→3D), `visualize_jaw`, `run_pipeline` (add a new mode).
 
 ---
 
-## 🔴 ติดข้อมูล/ฮาร์ดแวร์ — เว้นไว้รวบทีเดียว (ตามนโยบายผู้ใช้)
+## 🟢 Code work — priority (locked 2026-06-26): **P3-1 → P3-2 → P3-3 → P3-4**
 
-> 📋 วิธีเก็บละเอียดทุกชุด (ทั้ง 3 รูปแบบ) อยู่ที่ `docs/clinic_data_collection.md` (P3 = D4a + D1; mesh มีแล้ว)
-- [ ] **C-P3a วิดีโอ iPhone TrueDepth จริง** (depth + RGB + intrinsics) ขณะอ้า-หุบ/ยื่น/เยื้อง — ตัวเดียวกับที่ Pattern 1/2 รอ
-- [ ] **C-P3b IntraOral mesh บน+ล่าง** ที่สะอาด (มีอยู่แล้ว `data/IntraOral_JawTrack/` แต่ล่าง texture เสีย — *รูปทรง* mesh ยังใช้ ICP ได้ เพราะ markerless ไม่พึ่ง texture 🟢)
-- [ ] **C-P3c ตรวจรับความแม่น** เทียบ marker-based (Pattern 1/2) บนคนเดียวกัน → วัดว่า markerless คลาดแค่ไหน
+- [x] **1️⃣ P3-1 Core ICP (point-to-point, robust/partial) — ✅ done (2026-06-26)** — `markerless_icp.py`: `ICPConfig`/`ICPResult`, `icp_register(source, target, init_T, cfg)` (cKDTree NN → `rigid_transform_svd` → iterate; trim correspondences beyond `max_corr_dist_mm` + `trim_ratio` quantile; stop when centroid-move < `tol_mm` or inliers < `min_inliers`) + `track_jaw_icp(upper_pts, lower_pts, frames, cfg, rmse_gate_mm)` (warm-start seed per frame from the previous frame, or `seed_upper`/`seed_lower` in a frame; RMSE gate; skip poorly-fit frames). +4 synthetic tests (recover transform from an identity seed / partial-overlap rejecting distractors 300 vs 120 / recover jaw motion for 2 arches / skip a frame with insufficient overlap) → **67-test** suite passes.
+- [x] **2️⃣ P3-2 Backproject depth→point cloud + sampling — ✅ done (2026-06-26)** — `depth_cloud.py`: `depth_to_cloud(depth_m, K, z_range_mm, stride)` (vectorize the pinhole formula from `marker_localizer.back_project` over the whole image; mask NaN/≤0 + clip outside z-range; stride pre-downsample) + `voxel_downsample(points, voxel_mm)` (average per voxel, pure NumPy, no open3d) + `clouds_from_depth_dir(dir, pattern, K, ...)` (enumerate depth .npy in a folder → a cloud per frame, ordered by the frame number in the name; markerless needs no detections). +4 tests (backproject a plane / mask invalid+range / voxel reduces count within bounds / end-to-end depth→cloud→ICP recovers pose). The real depth format (.npy in meters) is data-blocked, but the math is fully tested.
+- [x] **3️⃣ P3-3 Wire orchestrator — ✅ done (2026-06-26)** — `run_pipeline.py --track-mode markerless`: input = upper/lower mesh + `--depth-dir` + `--intrinsics` → `stage_track_markerless` (voxel-thin the mesh into a template → `clouds_from_depth_dir` → `track_jaw_icp` → `save_motion` → visualize). Skips all marker/detect/localize stages. New args: `--template-voxel-mm/--cloud-voxel-mm/--z-range/--icp-max-corr-mm/--icp-rmse-gate-mm`. +2 tests (loader orders frames / loaded clouds → tracker recovers jaw motion). ✅ Tested the template path on the real mesh: Lower 130k→8.4k(0.8mm)/2.6k(1.5mm), Upper 168k→10.4k/3.2k — **uses geometry only, never touches texture** → the lower-texture issue doesn't matter. Running for real end-to-end is blocked only on the depth video.
+- [ ] **4️⃣ P3-4 Robustness — 🔴 data-blocked (deferred per policy)** — multi-start/seed recovery when ICP diverges, normal-space rejection, temporal smoothing (shared with the deferred P2-4). Best evaluated / measurable on real noisy depth → bundle with C-P3a.
 
-> ข้อดี markerless: **ไม่ต้องสแกนล่างใหม่เพื่อ marker** — ปม Pattern 1 (texture เสีย/marker หาย)
-> ไม่กระทบ เพราะ ICP ใช้รูปทรงฟัน ไม่ใช่สี/วงแหวน. แต่แลกด้วยความแม่นที่อาจต่ำกว่า marker-based
-> เมื่อ overlap น้อย → ต้องวัดจริง (C-P3c).
+---
+
+## 🔴 Blocked on data/hardware — deferred to collect all at once (per the user's policy)
+
+> 📋 Detailed collection guide for every set (all 3 approaches) is in `docs/clinic_data_collection.md` (P3 = D4a + D1; the mesh already exists)
+- [ ] **C-P3a real iPhone TrueDepth video** (depth + RGB + intrinsics) during open-close/protrude/lateral — the same one Pattern 1/2 are waiting on
+- [ ] **C-P3b clean IntraOral upper+lower mesh** (already have `data/IntraOral_JawTrack/`, but the lower texture is degraded — the mesh *geometry* is still usable for ICP because markerless doesn't depend on texture 🟢)
+- [ ] **C-P3c accuracy validation** against marker-based (Pattern 1/2) on the same subject → measure how far off markerless is
+
+> Markerless advantage: **no lower rescan for markers needed** — Pattern 1's issue (degraded texture / missing markers)
+> doesn't apply because ICP uses tooth geometry, not colour/rings. The trade-off is possibly lower accuracy than marker-based
+> when overlap is small → must measure for real (C-P3c).
