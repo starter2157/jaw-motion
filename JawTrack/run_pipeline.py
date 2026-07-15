@@ -35,11 +35,13 @@ import extract_dental_markers as extract
 import extract_markers_fusion as extract_fusion
 import extract_markers_relief as extract_relief
 import extract_markers_render2d as extract_render2d
+import jaw_kinematics
 import jaw_tracker
 import marker_detector
 import marker_detector_aruco
 import marker_localizer
 import markerless_icp
+import precision_analysis
 import visualize_jaw
 
 
@@ -262,6 +264,52 @@ def stage_track_markerless(args, out_dir: str) -> str | None:
     return path
 
 
+def stage_precision(args, motion_path: str | None, markers_path: str | None,
+                    out_dir: str) -> str | None:
+    """S6 "ruler" (opt-in): smooth the trajectory and/or write a precision report.
+
+    Purely additive — controlled by --smooth / --precision-report and skipped
+    otherwise. Any failure here is logged and never aborts the run. Returns the
+    path to a smoothed jaw_motion.json when --smooth is set (so the viewer shows
+    the smoothed motion), else None.
+    """
+    if not motion_path or not (args.smooth or args.precision_report):
+        return None
+    try:
+        motion = jaw_kinematics.load_motion(motion_path)
+        ref_points = precision_analysis.load_reference_points(markers_path, "lower")
+        ref_source = (f"{markers_path}:lower"
+                      if markers_path and len(ref_points) >= 3 else "canonical proxy")
+        smoothed_path = None
+        if args.smooth:
+            T_s = jaw_kinematics.smooth_transforms(
+                motion.T, args.smooth_window, args.smooth_polyorder)
+            smoothed_path = os.path.join(out_dir, "jaw_motion_smoothed.json")
+            jaw_kinematics.save_smoothed_motion(motion, T_s, smoothed_path)
+            _log("precision", f"smoothed motion -> {smoothed_path}")
+        if args.precision_report:
+            gt = jaw_kinematics.load_motion(args.ground_truth) if args.ground_truth else None
+            report = precision_analysis.analyze(
+                motion, ref_points, ground_truth=gt, smooth=args.smooth,
+                window=args.smooth_window, polyorder=args.smooth_polyorder,
+                fps=args.fps, ref_points_source=ref_source)
+            report_path = os.path.join(out_dir, "precision_report.json")
+            with open(report_path, "w") as fh:
+                json.dump(report.to_dict(), fh, indent=2)
+            sp = report.static_precision
+            msg = f"point precision {sp['point_precision_rms_mm']:.3f} mm rms"
+            if report.accuracy is not None:
+                ac = report.accuracy
+                msg += (f"; accuracy {ac['point_rmse_mm']:.3f} mm @teeth "
+                        f"({'PASS' if ac['target_pass'] else 'FAIL'} vs "
+                        f"{ac['target_mm']:.2f} mm)")
+            _log("precision", f"{msg} -> {report_path}")
+        return smoothed_path
+    except Exception as exc:  # optional post-stage: report, never abort the run
+        _log("precision", f"skipped (error: {exc})")
+        return None
+
+
 def stage_visualize(args, motion_path: str, markers_path: str) -> None:
     """Open the viewer (or render PNGs) for the recovered motion."""
     motion = motion_path or args.motion
@@ -330,6 +378,19 @@ def main() -> None:
     ap.add_argument("--render", action="store_true",
                     help="headless: render PNG frames instead of opening a window")
     ap.add_argument("--no-visualize", action="store_true")
+    ap.add_argument("--smooth", action="store_true",
+                    help="S6 ruler: Savitzky-Golay smooth the 6DOF trajectory, write "
+                         "jaw_motion_smoothed.json and visualize the smoothed motion")
+    ap.add_argument("--precision-report", action="store_true",
+                    help="S6 ruler: write precision_report.json (JTS-comparable jitter "
+                         "floor + accuracy vs --ground-truth if given)")
+    ap.add_argument("--ground-truth",
+                    help="S6 ruler: jaw_motion.json of known poses -> RMSE-at-teeth vs target")
+    ap.add_argument("--smooth-window", type=int, default=jaw_kinematics.DEFAULT_SMOOTH_WINDOW,
+                    help="S6 ruler: Savitzky-Golay window (odd; auto-shrinks for short clips)")
+    ap.add_argument("--smooth-polyorder", type=int,
+                    default=jaw_kinematics.DEFAULT_SMOOTH_POLYORDER,
+                    help="S6 ruler: Savitzky-Golay polynomial order")
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -342,8 +403,9 @@ def main() -> None:
         detections_path = stage_detect(args, args.out_dir)
         points_path = stage_localize(args, detections_path, args.out_dir)
         motion_path = stage_track(markers_path, points_path, args.out_dir)
+    smoothed_path = stage_precision(args, motion_path, markers_path, args.out_dir)
     if not args.no_visualize:
-        stage_visualize(args, motion_path, markers_path)
+        stage_visualize(args, smoothed_path or motion_path, markers_path)
     _log("done", f"outputs in {args.out_dir}")
 
 

@@ -31,7 +31,9 @@ the lower jaw = the part that moves, needs ≥3 markers/arch for SVD.
 | **2** | Marker **off the teeth** (carrier) | 🟢 ArUco detector + **RGB-only PnP** (`carrier_pose.py`) + **carrier→dental** (`carrier_registration.py`) + carrier spec. See `docs/pattern2_remaining.md`, `docs/pattern2_carrier_spec.md` |
 | **3** | **Markerless** | 🟢 **Depth-ICP** end-to-end (`markerless_icp.py` + `depth_cloud.py` + wiring `--track-mode markerless`). Uses tooth geometry, no texture dependence → sidesteps the lower-scan issue. See `docs/pattern3_remaining.md` |
 
-**80 tests pass in total** (`cd JawTrack && python -m pytest tests/ -q`) — synthetic ground-truth for all 3 approaches.
+**106 tests pass in total** (`cd JawTrack && python -m pytest tests/ -q`) — synthetic ground-truth for all 3 approaches + the precision/accuracy ruler.
+
+**Prior art:** JTS (Qualisys optical mocap, ~0.6 mm, CC BY-NC-SA) — our iPhone-based ruler reports the same class of metric.
 
 ### First real-data set (`data/IntraOral_JawTrack/`, 2026-06-10)
 `2026-06-10_100_591-{Upper,Lower}Jaw.ply` + `.ply.png` — units in **mm**, colour lives in the **texture PNG**,
@@ -69,13 +71,14 @@ Details of data sets D1–D8 + how to collect them: **`docs/clinic_data_collecti
 3. ✅ **Conforming-clip script** (`tools/make_conforming_clip.py`) + **single-piece lower carrier** (`tools/make_lower_carrier.py`)
 4. ⬜ **Upper-jaw mount** (head strap / nose-bridge rest, Modjaw-style) + check upper-lower don't collide when opening
 5. ⬜ **Send the presentation script to the professor** (`docs/track_b_progress_script.md`) — ask about material / attachment method / safe clip thickness
+6. ✅ **Precision/accuracy ruler** (`jaw_kinematics.py` + `precision_analysis.py`, see `docs/precision_ruler.md`) — next: exercise it end-to-end on the item 2 bench-proxy run
 
 ---
 
 ## Remaining (after obtaining real data)
 
 - Run end-to-end with the real video → measure accuracy against the target **RMSE ≤ 0.5 mm, ≥30 fps**
-- **Smoothing/robustness** work (P2-4/P3-4) — best evaluated on real noisy depth
+- ✅ **Smoothing/robustness** (P2-4/P3-4) — implemented as the precision/accuracy ruler (`jaw_kinematics.py` manifold-correct Savitzky-Golay + `precision_analysis.py`); still needs evaluation on real noisy depth
 - Video-side ring detector (approach 1, colourless markers) — awaiting video
 - Volunteer test ≥10 subjects
 

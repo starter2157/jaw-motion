@@ -88,9 +88,19 @@ Correspondences {p_i} dental ↔ {q_i} camera
 `markerless_icp.py` registers each arch mesh onto it by trimmed point-to-point ICP
 (seeded from the previous frame) → the same per-arch poses, keyed on SHAPE not texture.
 
-### 6 — Visualize
+### 6 — Precision / accuracy ruler (optional, smooths + measures `jaw_motion.json`)
+`jaw_kinematics.py` smooths the 6DOF trajectory on the pose manifold (translation via
+Savitzky-Golay per axis, rotation via sign-continuous quaternions, filtered, renormalised
+— element-wise filtering of a rotation matrix does not stay a rotation) and provides the
+metric core (point-based RMSE "at the teeth", geodesic rotation error, static-precision
+jitter floor). `precision_analysis.py` is the CLI: static precision, accuracy vs. a
+supplied ground truth (target 0.5 mm), kinematics. See `docs/precision_ruler.md`.
+
+### 7 — Visualize
 `visualize_jaw.py` drives the lower arch by `T_jaw(t)` (Open3D window or headless PNG
 dump). `run_pipeline.py` chains every stage; absent inputs are skipped with a note.
+`--smooth`/`--precision-report` (stage 6) run before this stage and can feed it the
+smoothed trajectory.
 
 ---
 
@@ -124,10 +134,13 @@ JawTrack/
 ├── carrier_registration.py       Pattern 2 — carrier → dental
 ├── markerless_icp.py             Pattern 3 — Depth-ICP jaw tracking
 ├── depth_cloud.py                Pattern 3 — depth map → point cloud + voxel
+├── jaw_kinematics.py             manifold-correct smoothing + accuracy/metric core
+├── precision_analysis.py         precision/accuracy ruler CLI (jitter, RMSE-at-teeth, kinematics)
 ├── visualize_jaw.py              Open3D JawMotion player + headless render
 ├── run_pipeline.py               orchestrator (--track-mode marker|markerless)
 ├── validate_capture.py           iPhone session format gate
-└── tests/test_track_b.py         80 synthetic-data tests
+├── tests/test_track_b.py         80 synthetic-data tests
+└── tests/test_precision.py       26 tests for the ruler (106 total)
 
 JawTrackCapture/   iOS app: synchronized RGB + TrueDepth + intrinsics + timestamps
 tools/             make_conforming_clip.py, make_lower_carrier.py, Blender MCP addon

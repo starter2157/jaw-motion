@@ -39,10 +39,13 @@ running **fully automatically** (drop the files → one command → result). Dev
 │   ├── carrier_registration.py     [P2] carrier → dental
 │   ├── markerless_icp.py           [P3] Depth-ICP jaw tracking
 │   ├── depth_cloud.py              [P3] depth map → point cloud + voxel
+│   ├── jaw_kinematics.py           6DOF signal core: manifold-correct smoothing + accuracy math
+│   ├── precision_analysis.py       precision/accuracy "ruler" CLI (jitter floor, RMSE-at-teeth, kinematics)
 │   ├── visualize_jaw.py            Open3D JawMotion player + headless render
 │   ├── run_pipeline.py             single-command orchestrator (marker / markerless)
 │   ├── validate_capture.py         validate an iPhone-app session before the pipeline
-│   └── tests/test_track_b.py       80 synthetic-data tests
+│   ├── tests/test_track_b.py       80 synthetic-data tests
+│   └── tests/test_precision.py     26 tests for the ruler (106 total)
 ├── JawTrackCapture/                iOS app recording RGB+TrueDepth in the exact format (Swift)
 ├── tools/                          make_conforming_clip.py, make_lower_carrier.py,
 │                                   Blender MCP addon + setup
@@ -87,7 +90,18 @@ python JawTrack/validate_capture.py data/session_YYYYMMDD_HHmmss   # PASS = read
 ## Run the tests (no clinic data required)
 
 ```bash
-cd JawTrack && python -m pytest tests/ -q   # 80 tests: synthetic ground-truth for all 3 approaches
+cd JawTrack && python -m pytest tests/ -q   # 106 tests: synthetic ground-truth for all 3 approaches + the precision/accuracy ruler
+```
+
+## Precision / accuracy ruler
+
+`jaw_kinematics.py` + `precision_analysis.py` report static precision (jitter floor),
+accuracy vs. a supplied ground truth, and kinematics for a `jaw_motion.json` — see
+[docs/precision_ruler.md](docs/precision_ruler.md).
+
+```bash
+python JawTrack/precision_analysis.py output/run/jaw_motion.json \
+    --dental-markers output/run/dental_markers.json
 ```
 
 ---
@@ -100,11 +114,12 @@ cd JawTrack && python -m pytest tests/ -q   # 80 tests: synthetic ground-truth f
 - ✅ **Approach 3** Depth-ICP (core + depth→cloud + wiring) validated against the real mesh template
 - ✅ **iPhone capture app** (`JawTrackCapture/`) — builds + captures for real + validator passes
 - ✅ **3D-printed marker/carrier design** — domes (sphere-fit id), real tooth-conforming clip (`tools/make_conforming_clip.py`), single-piece lower carrier (`tools/make_lower_carrier.py`)
+- 🟢 **Precision / accuracy ruler** (`jaw_kinematics.py` + `precision_analysis.py`) — manifold-correct smoothing, RMSE-at-teeth accuracy vs. ground truth, static-precision jitter floor comparable to the JTS optical-mocap benchmark (~0.6 mm)
 - 🔴 **Awaiting a real TrueDepth video** to run end-to-end + smoothing work (see `docs/clinic_data_collection.md`)
 
 Details: [plan.md](plan.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
 [docs/pattern1_remaining.md](docs/pattern1_remaining.md) / [2](docs/pattern2_remaining.md) / [3](docs/pattern3_remaining.md) ·
-[docs/clinic_data_collection.md](docs/clinic_data_collection.md)
+[docs/clinic_data_collection.md](docs/clinic_data_collection.md) · [docs/precision_ruler.md](docs/precision_ruler.md)
 
 ---
 
