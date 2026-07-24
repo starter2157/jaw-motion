@@ -82,6 +82,90 @@ def union(meshes):
     return trimesh.boolean.union(meshes, engine="manifold")
 
 
+def cyl(d, h, center):
+    c = trimesh.creation.cylinder(radius=d / 2, height=h, sections=48)
+    c.apply_translation(center)
+    return c
+
+
+def build_mini(meta):
+    """Minimal P2 rig: no tooth models at all — two small carrier stands.
+
+    Bottom stand: plate + carrier boss/recess + 3 coupon posts.
+    Top stand: plate + boss/recess + counterweight ridge (sized to balance the
+    carrier's forward overhang; the rubber band is still mandatory). The top
+    stand rests freely on the posts/coupons — placement by eye is fine: any
+    constant offset only shifts the reported zero and cancels in the deltas.
+    Coupons on the 3 posts lift the top stand by exactly their thickness.
+    """
+    PW, PD, PT = 70.0, 55.0, 10.0     # plate footprint / thickness
+    SPAN = 26.0                       # post height = zero-pose separation
+    y0 = -PD / 2                      # front face (anterior, toward camera)
+    post_xy = [(-23.0, y0 + 7), (23.0, y0 + 7), (0.0, PD / 2 - 7)]
+
+    bottom = [box((PW, PD, PT), (0, 0, -PT / 2))]
+    bottom += [cyl(POST_D, SPAN, (px, py, SPAN / 2)) for px, py in post_xy]
+    bottom.append(box((BOSS_W, BOSS_T + 2.0, BOSS_H), (0, y0 - BOSS_T / 2 + 1.0, -BOSS_H / 2)))
+
+    top = [box((PW, PD, PT), (0, 0, SPAN + PT / 2))]
+    top.append(box((PW, 12.0, 16.0), (0, PD / 2 - 6.0, SPAN + PT + 8.0)))   # ridge
+    top.append(box((BOSS_W, BOSS_T + 2.0, BOSS_H), (0, y0 - BOSS_T / 2 + 1.0, SPAN + BOSS_H / 2)))
+
+    boss_face_y = y0 - BOSS_T
+    rec_floor_y = boss_face_y + REC_DEPTH
+    lo_cz, up_cz = -BOSS_H / 2, SPAN + BOSS_H / 2
+
+    def recess(cz):
+        return box((FOOT_W + REC_CLEAR, REC_DEPTH + 0.01, FOOT_H + REC_CLEAR),
+                   (0.0, boss_face_y + REC_DEPTH / 2, cz))
+
+    print("boolean union mini stands...")
+    bot_asm = trimesh.boolean.difference([union(bottom), recess(lo_cz)], engine="manifold")
+    top_asm = trimesh.boolean.difference([union(top), recess(up_cz)], engine="manifold")
+
+    m_tab = {k: np.array(v) for k, v in meta["markers_tab_mm"].items()}
+    R_up = np.diag([-1.0, 1.0, -1.0])
+    markers = {"lower": {}, "upper": {}}
+    for name, v in m_tab.items():
+        markers["lower"][str(meta["id_map"]["lower"][name])] = \
+            [round(x, 3) for x in (v + np.array([0.0, rec_floor_y, lo_cz]))]
+        markers["upper"][str(meta["id_map"]["upper"][name])] = \
+            [round(x, 3) for x in (R_up @ v + np.array([0.0, rec_floor_y, up_cz]))]
+    with open(os.path.join(OUT, "carrier_markers_bench.json"), "w") as fh:
+        json.dump({"upper": markers["upper"], "lower": markers["lower"]}, fh, indent=2)
+
+    for t in COUPONS:
+        box((COUPON_SIDE, COUPON_SIDE, t), (0, 0, t / 2)).export(
+            os.path.join(OUT, f"coupon_{int(t)}mm.stl"))
+    box(RISER, (0, 0, RISER[2] / 2)).export(os.path.join(OUT, "riser.stl"))
+    bot_asm.export(os.path.join(OUT, "mini_stand_lower.stl"))
+    top_asm.export(os.path.join(OUT, "mini_stand_upper.stl"))
+
+    zs = [v[2] for arch in markers.values() for v in arch.values()]
+    bench_meta = {
+        "mode": "mini (no tooth models; carrier stands only; P2 bench)",
+        "frame": "W = bottom plate frame; origin at plate-top centre; camera side = -y",
+        "post_height_mm": SPAN, "post_xy": [[round(a, 1), round(b, 1)] for a, b in post_xy],
+        "coupons_per_step": 3,
+        "stability": "counterweight ridge + rubber band; top stand rests freely on the posts",
+        "recess_floor_y": round(rec_floor_y, 3),
+        "tab_pose_lower": {"t": [0.0, round(rec_floor_y, 3), lo_cz], "R": "identity"},
+        "tab_pose_upper": {"t": [0.0, round(rec_floor_y, 3), up_cz], "R": "rotY(pi)"},
+        "marker_z_span_mm": [round(min(zs), 1), round(max(zs), 1)],
+        "shim_truth": "coupon thickness t on all 3 posts => top stand translates (0,0,+t)",
+        "riser_note": "place risers under the FRONT half of the bottom plate",
+    }
+    with open(os.path.join(OUT, "bench_meta.json"), "w") as fh:
+        json.dump(bench_meta, fh, indent=2)
+
+    for name, m in (("mini_stand_lower", bot_asm), ("mini_stand_upper", top_asm)):
+        print(f"{name}: watertight={m.is_watertight} faces={len(m.faces)} "
+              f"size={np.round(m.extents, 1).tolist()} vol={m.volume / 1000:.0f}cm3")
+    print("marker z span (mm):", bench_meta["marker_z_span_mm"],
+          "-> camera ~25 cm (mini rig fits the closer frame)")
+    print("wrote:", sorted(os.listdir(OUT)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--upper", default=os.path.join(DATA, "2026-06-10_100_591-UpperJaw.ply"))
@@ -91,6 +175,9 @@ def main():
     ap.add_argument("--generic", action="store_true",
                     help="no scan files: build bare fixture plates to glue an "
                          "existing physical model onto (P2 bench only)")
+    ap.add_argument("--mini", action="store_true",
+                    help="no tooth models at all: minimal carrier stands + "
+                         "3-post coupon mechanism (fastest path to numbers)")
     ap.add_argument("--footprint", type=float, nargs=2, default=(90.0, 80.0),
                     metavar=("W", "D"), help="generic plate footprint (mm)")
     ap.add_argument("--lower-height", type=float, default=40.0,
@@ -104,6 +191,10 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "carrier_meta.json")) as fh:
         meta = json.load(fh)
+
+    if args.mini:
+        build_mini(meta)
+        return
 
     if args.generic:
         lo = up = None

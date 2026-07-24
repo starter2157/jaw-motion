@@ -11,6 +11,7 @@ Blender design) + `tools/make_bench_kit.py` (models/fixture, from the real scans
 | `carrier_print.stl` | **2** (same part for upper & lower) | **Resin**, 50 µm, laid flat on its side; 3.5 mm sheets, ~29 cm³ each |
 | **Option A** `lower_model.stl` + `upper_model.stl` | 1 each | Printed tooth models fused with the fixture (from the intraoral scans; enables P1/P3 later). FDM is fine — only the 4 post tops matter dimensionally |
 | **Option B** `lower_fixture.stl` + `upper_fixture.stl` | 1 each | Bare plates for **existing physical models** (P2 bench only): glue the lower cast onto the lower plate top, the upper cast upside-down under the upper plate (epoxy, centred by eye — markers reference the plates, not the teeth). Generated for measured casts 43/38 mm, gap 5 mm |
+| **Option C (recommended)** `mini_stand_lower.stl` + `mini_stand_upper.stl` | 1 each | **No tooth models at all** — minimal carrier stands (70×63 mm, FDM fine). Bottom: boss + 3 coupon posts. Top: boss + counterweight ridge (balances the carrier overhang). Coupons go on the **3 posts** (3 per step); the top stand rests freely — place it by eye against the post corners (any constant offset cancels in the segment deltas) and **always fit the rubber band** before recording. Risers go under the **front half** of the bottom stand. Camera distance drops to **~25 cm** |
 | `coupon_{1,2,5,10}mm.stl` | ≥6 each | **Resin** (dimensional accuracy matters) — measure each with a caliper and write the value on it |
 | `riser.stl` | 2 | FDM, 40×25×75 mm — lifts the lower plate so the lower carrier platform clears the table |
 | `aruco_sheet.svg` | 1 sheet | **Matte** paper, print at **100 % scale**, verify the 50.00 mm bar with a caliper before cutting |
@@ -34,33 +35,92 @@ pad surface acts as the sticker's quiet zone.
 
 ## 3. Capture (JawTrackCapture app)
 
-- Distance **~30 cm**, both platforms fully in frame (marker span ≈ 21 cm with the
-  scan models, ≈ 23.5 cm with the generic fixture — 30 cm frames both).
-- `carrier_markers_bench.json` always matches the **last kit run** — regenerate it
-  (with or without `--generic`) to match whichever fixture you actually print.
-- Short exposure (≤ 1/500 s if the app/scene allows — strong light helps); avoid
-  motion blur; handheld is OK (the solve is relative).
-- Sequence, ~10 s static each, moving slowly between: **zero → 1 mm → 2 mm →
-  5 mm → 10 mm → zero** (coupons on all 4 posts each step; also try 1+2=3 mm).
-- Validate: `python JawTrack/validate_capture.py data/session_...` → PASS.
+Record **one short clip per shim level** (each becomes its own capture session
+folder) — separate clips are what the analyzer compares. Naming suggestion:
+`data/bench/{zero,1mm,2mm,5mm,10mm,zero2}/`.
 
-## 4. Run
+- Distance **~25 cm** (mini rig) / ~30 cm (fixture rig); both platforms fully in
+  frame, phone in **portrait** (the marker span is tall). Strong light, short
+  exposure (≤ 1/500 s), avoid motion blur; handheld OK (the solve is relative).
+- Each clip: hold **dead still ~10 s** at one level. Coupons of that thickness on
+  **all 3 posts** (mini rig) / 4 posts (fixture); return to the same zero between
+  runs. Caliper-measure every coupon and record the true value.
+- `carrier_markers_bench.json` always matches the **last kit run** — regenerate it
+  (with matching `--mini`/`--generic`) to match whichever rig you actually printed.
+- Validate each session before running: `python JawTrack/validate_capture.py
+  data/bench/5mm` → must print **PASS**.
+
+## 4. Run the pipeline (one call per clip → a jaw_motion.json each)
+
+ArUco path = detect → back-project via depth → SVD. From the repo root, per clip:
 
 ```bash
+S=data/bench/5mm                        # repeat for zero,1mm,2mm,5mm,10mm,zero2
 python JawTrack/run_pipeline.py \
-    --video session/rgb.mp4 --depth-dir session/depth --intrinsics session/intrinsics.json \
-    --marker-mode aruco --dental-markers output/bench_print/carrier_markers_bench.json \
-    --smooth --precision-report --out-dir output/bench_run01
+    --marker-mode aruco \
+    --dental-markers output/bench_print/carrier_markers_bench.json \
+    --video $S/rgb.mp4 --depth-dir $S/depth --intrinsics $S/intrinsics.json \
+    --no-visualize --smooth --precision-report \
+    --out-dir output/bench_run/5mm
 ```
 
-- **Noise floor**: run `precision_analysis.py` on a zero-pose-only segment
-  (static precision mode) → expect σ ≤ ~0.2 mm.
-- **Accuracy**: median `T_jaw` translation-z per static segment; each step's
-  Δz vs the caliper-measured coupon = the headline number.
-  Pass: |Δz − coupon| ≤ 0.5 mm every step (staged target ≤ 1.0 mm).
-- Compare against JTS's ~0.6 mm (pro mocap) when reporting.
+Loop all levels:
 
-## 5. Fallbacks / gotchas
+```bash
+for L in zero 1mm 2mm 5mm 10mm zero2; do
+  python JawTrack/run_pipeline.py --marker-mode aruco \
+    --dental-markers output/bench_print/carrier_markers_bench.json \
+    --video data/bench/$L/rgb.mp4 --depth-dir data/bench/$L/depth \
+    --intrinsics data/bench/$L/intrinsics.json \
+    --no-visualize --out-dir output/bench_run/$L
+done
+```
+
+Each run writes `output/bench_run/<L>/jaw_motion.json`.
+
+## 5. Analyze
+
+**A. Noise floor** (the JTS-comparable precision number) — from the zero clip:
+
+```bash
+cd JawTrack && python precision_analysis.py ../output/bench_run/zero/jaw_motion.json \
+    --dental-markers ../output/bench_print/carrier_markers_bench.json
+# read: point precision = X.XXXX mm rms  (JTS optical-mocap benchmark ~0.6 mm)
+```
+
+**B. Accuracy ladder** — measured displacement per level vs the caliper coupon
+(exit code 0 = pass, 1 = target missed):
+
+```bash
+cd JawTrack && python bench_analyze.py \
+    --zero ../output/bench_run/zero/jaw_motion.json \
+    --level 1  ../output/bench_run/1mm/jaw_motion.json \
+    --level 2  ../output/bench_run/2mm/jaw_motion.json \
+    --level 5  ../output/bench_run/5mm/jaw_motion.json \
+    --level 10 ../output/bench_run/10mm/jaw_motion.json \
+    --dental-markers ../output/bench_print/carrier_markers_bench.json \
+    --mode translation --report ../output/bench_run/accuracy.json
+```
+
+Prints a per-level table (`err_mm`) + **primary error RMSE → PASS/FAIL vs 0.5 mm**.
+Use the caliper-true thickness as each `--level` value, not the nominal.
+
+**C. Tilt ladder** (optional, real jaw motion is rotation) — different coupons on
+the posts; `--level` value = back-minus-front coupon difference:
+
+```bash
+cd JawTrack && python bench_analyze.py --mode tilt --baseline 41 \
+    --zero ../output/bench_run/zero/jaw_motion.json \
+    --level 1 ../output/bench_run/tilt1/jaw_motion.json \
+    --level 5 ../output/bench_run/tilt5/jaw_motion.json \
+    --dental-markers ../output/bench_print/carrier_markers_bench.json
+# truth angle = atan(Δ / 41 mm); reports err_deg RMSE
+```
+
+Report the noise floor next to JTS's ~0.6 mm, and the accuracy RMSE against the
+≤ 0.5 mm target (staged ≤ 1.0 mm).
+
+## 6. Fallbacks / gotchas
 
 - Sticker sheet scaled wrong → re-print; never rescale in the print dialog.
 - If a glue joint sets visibly off-pose, the markers file can be re-calibrated:
