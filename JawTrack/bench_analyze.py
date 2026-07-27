@@ -68,21 +68,37 @@ def mean_pose(path: str) -> tuple[np.ndarray, int]:
     return M, int(len(T))
 
 
-def measure(zero: np.ndarray, level: np.ndarray, pts: np.ndarray) -> tuple[float, float]:
-    """Point displacement (mm) and rotation angle (deg) of a level vs the zero hold."""
+AXES = {"x": 0, "y": 1, "z": 2}
+
+
+def measure(zero: np.ndarray, level: np.ndarray, pts: np.ndarray,
+            axis: str | None = None) -> tuple[float, float]:
+    """Displacement (mm) and rotation angle (deg) of a level vs the zero hold.
+
+    axis=None  -> full 3-D point displacement magnitude (use when the fixture
+                  constrains all three axes, e.g. pinned/keyed stands).
+    axis='z'   -> component along that bench axis only. Correct when the shims
+                  constrain ONE axis and the stack is free to be re-placed
+                  laterally between clips: the unconstrained components carry
+                  re-placement scatter, not tracking error.
+    """
     disp = jk.transform_points(level, pts) - jk.transform_points(zero, pts)
-    disp_mm = float(np.sqrt(np.mean(np.sum(disp ** 2, axis=1))))
+    if axis is None:
+        disp_mm = float(np.sqrt(np.mean(np.sum(disp ** 2, axis=1))))
+    else:
+        disp_mm = float(abs(np.mean(disp[:, AXES[axis]])))
     rot_deg = jk.geodesic_angle_deg(zero[:3, :3], level[:3, :3])
     return disp_mm, rot_deg
 
 
 def analyze_levels(zero_path: str, levels: list[tuple[float, str]], pts: np.ndarray,
-                   mode: str, baseline_mm: float) -> list[LevelResult]:
+                   mode: str, baseline_mm: float,
+                   axis: str | None = None) -> list[LevelResult]:
     zero, _ = mean_pose(zero_path)
     out: list[LevelResult] = []
     for value, path in levels:
         Tk, n = mean_pose(path)
-        d_mm, r_deg = measure(zero, Tk, pts)
+        d_mm, r_deg = measure(zero, Tk, pts, axis)
         if mode == "translation":
             truth_disp, truth_rot = float(value), 0.0
         else:  # tilt: value = back-minus-front coupon difference (mm)
@@ -141,6 +157,10 @@ def main() -> None:
     ap.add_argument("--mode", choices=["translation", "tilt"], default="translation")
     ap.add_argument("--baseline", type=float, default=41.0,
                     help="tilt mode: post baseline in mm (mini stand = 41)")
+    ap.add_argument("--axis", choices=sorted(AXES),
+                    help="measure displacement along this bench axis only "
+                         "(use when the shims constrain one axis and the stack "
+                         "is re-placed laterally between clips)")
     ap.add_argument("--target-mm", type=float, default=jk.TARGET_RMSE_MM)
     ap.add_argument("--rot-target-deg", type=float, default=0.5)
     ap.add_argument("--report", help="optional path for a JSON report")
@@ -148,7 +168,7 @@ def main() -> None:
 
     levels = [(float(v), p) for v, p in args.level]
     pts = pa.load_reference_points(args.dental_markers, args.arch)
-    results = analyze_levels(args.zero, levels, pts, args.mode, args.baseline)
+    results = analyze_levels(args.zero, levels, pts, args.mode, args.baseline, args.axis)
     payload = report(results, args.mode, args.target_mm, args.rot_target_deg)
 
     if args.report:

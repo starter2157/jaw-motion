@@ -52,6 +52,18 @@ folder) — separate clips are what the analyzer compares. Naming suggestion:
 
 ## 4. Run the pipeline (one call per clip → a jaw_motion.json each)
 
+> **Two hard-won lessons from the first real run (2026-07-14):**
+>
+> 1. **`--rgb-size 1920 1440` is mandatory** when RGB (1920×1440) and depth
+>    (640×480) differ. Without it every detection lands outside the depth map
+>    and `localize` silently yields **0 points**.
+> 2. **Use RGB-only PnP, not depth back-projection, for the carrier.** Depth
+>    noise (~3 mm) over a ~25 mm marker constellation ⇒ ~7° pose jitter:
+>    measured noise floor **13.7 mm (depth) vs 0.187 mm (PnP)**. `carrier_pose.py`
+>    (`track_jaw_pnp`) is the correct engine; it is not yet wired into
+>    `run_pipeline.py`, so drive it directly from `detections.json` and pass
+>    intrinsics **scaled to RGB resolution** (fx,fy,cx,cy × RGB_width/depth_width).
+
 ArUco path = detect → back-project via depth → SVD. From the repo root, per clip:
 
 ```bash
@@ -122,6 +134,14 @@ Report the noise floor next to JTS's ~0.6 mm, and the accuracy RMSE against the
 
 ## 6. Fallbacks / gotchas
 
+- **Thin coupons must be rigid.** A shim is valid ground truth only if its
+  *assembled gap under load* equals its micrometer thickness — that holds only
+  while it is flat and stiff. The first 1 mm resin coupon printed warped and
+  bendable and under-read by 0.67 mm (every thicker level was within 0.2 mm;
+  bending stiffness goes as thickness³, so ≥2 mm is unaffected). For steps
+  ≤ 2 mm prefer **steel feeler-gauge leaves** (precision-ground, dead flat,
+  0.05 mm increments) over printed resin, or stack thicker coupons to make the
+  difference. Reject any coupon you can flex by hand.
 - Sticker sheet scaled wrong → re-print; never rescale in the print dialog.
 - If a glue joint sets visibly off-pose, the markers file can be re-calibrated:
   photograph/scan the assembly and use `carrier_registration.py` instead of
